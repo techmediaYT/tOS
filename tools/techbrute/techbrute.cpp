@@ -170,6 +170,11 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath) {
     const Device& destDev=find_device(ds,destSource);
     std::string srcRoot=root_disk(src,ds), dstRoot=root_disk(destDev,ds);
     if(srcRoot==dstRoot) throw std::runtime_error("REFUSED: source and destination resolve to the same physical disk");
+    for(const auto& d:ds) {
+        if(d.type!="disk" && d.type!="part") continue;
+        if(root_disk(d,ds)==srcRoot && !d.mounts.empty())
+            throw std::runtime_error("REFUSED: source disk or one of its partitions is mounted/in use ("+d.path+"). Boot tOS Live/tOSERK and retry with the source unmounted.");
+    }
     auto dh=smart_health(destDev.path);
     if(dh && !*dh) {
         std::cerr<<"CRITICAL WARNING: This drive has signs of critical damage. We recommend to not save the recovered data to this drive.\n";
