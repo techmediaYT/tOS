@@ -635,8 +635,10 @@ static void print_device_diagnostics(std::ostream& out,const Device& source,cons
     out<<"Requested device: "<<source.path<<"\n";
     if(resolvedPhysical) out<<"Physical device: "<<physical.path<<"\n";
     else out<<"Backing device: unresolved virtual block layer ("<<source.type<<"); physical-device SMART data is not applicable\n";
+    const auto usbId=usb_hardware_identity(physical).value();
     out<<"Device type: "<<source.type<<"\nModel: "<<physical.model<<"\nVendor: "<<physical.vendor
        <<"\nSerial: "<<physical.serial<<"\nWWN: "<<physical.wwn<<"\nTransport: "<<physical.tran
+       <<"\nUSB Hardware ID (VID:PID): "<<(usbId.empty()?"UNAVAILABLE / NOT USB":usbId)
        <<"\nCapacity bytes: "<<physical.size<<"\nCapacity human: "<<human_size(physical.size)
        <<"\nMajor:Minor: "<<physical.majmin<<"\nRemovable: "<<physical.rm
        <<"\nRead-only: "<<physical.ro<<"\n";
