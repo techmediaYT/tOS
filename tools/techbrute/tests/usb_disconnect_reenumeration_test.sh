@@ -12,7 +12,8 @@ src_mount="$work/source"
 dest="$work/recovery"
 loop=""
 dm="tbrute_usb_$$"
-replacement="tbrute_reenum_$$"
+replacement="tbrute_reenum_$"
+monitor_dm=""
 udev_log="$TEST_OUTPUT/udev-events.log"
 mkdir -p "$src_mount" "$dest" "$TEST_OUTPUT"
 monitor_pid=""
@@ -21,6 +22,7 @@ cleanup() {
   set +e
   [[ -z "$rescue_pid" ]] || kill "$rescue_pid" 2>/dev/null
   [[ -z "$monitor_pid" ]] || kill "$monitor_pid" 2>/dev/null
+  [[ -z "$monitor_dm" ]] || dmsetup remove "$monitor_dm" 2>/dev/null
   dmsetup remove "$replacement" 2>/dev/null
   dmsetup remove "$dm" 2>/dev/null
   [[ -z "$loop" ]] || losetup -d "$loop"
