@@ -1192,9 +1192,33 @@ static int launch_gui() {
     return command({"techbrute-gui"});
 }
 
+static int port_request(const std::string& port,const std::string& operation) {
+    if(!std::regex_match(port,std::regex("[0-9]+-[0-9]+(\\.[0-9]+)*")))
+        throw std::runtime_error("invalid Linux USB port identifier");
+    static const std::vector<std::string> allowed={"STATUS","DISABLE_PORT","ENABLE_PORT","RESET_PORT","REENUMERATE"};
+    if(std::find(allowed.begin(),allowed.end(),operation)==allowed.end())
+        throw std::runtime_error("unsupported port operation");
+    int fd=socket(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0);
+    if(fd<0) throw std::runtime_error("cannot create port broker socket");
+    sockaddr_un addr{};addr.sun_family=AF_UNIX;
+    const char* path="/run/techbrute/techportbroker.sock";
+    std::strncpy(addr.sun_path,path,sizeof(addr.sun_path)-1);
+    if(connect(fd,reinterpret_cast<sockaddr*>(&addr),sizeof(addr))!=0) {
+        const std::string why=strerror(errno);close(fd);
+        throw std::runtime_error("cannot connect to techPortBroker: "+why);
+    }
+    const std::string request="REQUEST "+port+" "+operation;
+    if(send(fd,request.data(),request.size(),MSG_NOSIGNAL)!=static_cast<ssize_t>(request.size())) {
+        close(fd);throw std::runtime_error("failed to send request to techPortBroker");
+    }
+    char response[1024]{};const ssize_t n=recv(fd,response,sizeof(response)-1,0);close(fd);
+    if(n<=0) throw std::runtime_error("techPortBroker returned no response");
+    std::string result(response,static_cast<size_t>(n));std::cout<<result<<"\\n";
+    return result.rfind("DENIED",0)==0||result.rfind("ERROR",0)==0?3:0;
+}
 static void usage() {
     std::cout<<"techBrute — automatic storage detection and data recovery\n\n"
-      <<"Usage:\n  sudo techBrute                 (auto-detect and interactive workflow)\n  sudo techBrute recover [/dev/sdX] [recovery-root]\n  sudo techBrute scan [/dev/sdX]\n  sudo techBrute resume /dev/sdX /path/disk.img\n  techbrute status /path/disk.img\n  techbrute partition-map /path/disk.img [report.txt]\n  sudo techBrute -g              (full graphical interface)\n  techbrute inventory\n  techbrute device-state /dev/sdX [expected-VID:PID]\n  techbrute health /dev/sdX\n  techbrute report /dev/sdX [report.txt]\n  sudo techbrute prepare-session /dev/sdX /recovery\n"
+      <<"Usage:\n  sudo techBrute                 (auto-detect and interactive workflow)\n  sudo techBrute recover [/dev/sdX] [recovery-root]\n  sudo techBrute scan [/dev/sdX]\n  sudo techBrute resume /dev/sdX /path/disk.img\n  techbrute status /path/disk.img\n  techbrute partition-map /path/disk.img [report.txt]\n  sudo techBrute -g              (full graphical interface)\n  techbrute inventory\n  techbrute device-state /dev/sdX [expected-VID:PID]\n  sudo techbrute port-request 1-2 STATUS|DISABLE_PORT|ENABLE_PORT|RESET_PORT|REENUMERATE\n  techbrute health /dev/sdX\n  techbrute report /dev/sdX [report.txt]\n  sudo techbrute prepare-session /dev/sdX /recovery\n"
       <<"  techbrute rescue-image /dev/sdX /path/on/other-drive/disk.img\n"
       <<"  techbrute filesystem-info /path/disk.img [partition-start-sector]\n"
       <<"  sudo techbrute structure-rescue /path/disk.img /mnt/healthy/recovered [deleted|allocated|all] [partition-start-sector]\n"
@@ -1212,7 +1236,7 @@ int main(int argc,char** argv) {
         if(cmd=="--help" || cmd=="-h" || cmd=="help") { usage(); return 0; }
         if(cmd=="-g" || cmd=="--gui") return launch_gui();
         if(cmd=="inventory") return inventory();
-        if(cmd=="device-state" && (argc==3 || argc==4)) return device_state(argv[2],argc==4?std::optional<std::string>(argv[3]):std::nullopt);
+        if(cmd=="port-request" && argc==4) return port_request(argv[2],argv[3]);\n        if(cmd=="port-request") throw std::runtime_error("usage: sudo techbrute port-request 1-2 STATUS|DISABLE_PORT|ENABLE_PORT|RESET_PORT|REENUMERATE");\n        if(cmd=="device-state" && (argc==3 || argc==4)) return device_state(argv[2],argc==4?std::optional<std::string>(argv[3]):std::nullopt);
         if(cmd=="device-state") throw std::runtime_error("usage: techbrute device-state /dev/sdX [expected-VID:PID]");
         if(cmd=="scan" && argc==2) { auto ds=devices(); const auto& src=choose_source(ds); return report_device(src.path,std::nullopt); }
         if(cmd=="scan" && argc==3) return report_device(argv[2],std::nullopt);
