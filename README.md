@@ -5,17 +5,20 @@ This repository contains the tOS project entry point and recovery tooling.
 ## Current implementation
 
 - [tOSERK scanner prototype](tools/toserkscan.py) — read-only signed-manifest assessment. It remains a prototype and is not yet a production trust system.
-- [techBrute native C++ utility](tools/techbrute/) — block-device inventory, SMART diagnostics, resumable raw imaging, partition/filesystem inspection, structure-aware filesystem recovery, and signature-based carving. No Python runtime is used by techBrute.
+- [techBrute native C++ utility](tools/techbrute/) — block-device inventory, SMART diagnostics, resumable raw imaging, partition/filesystem inspection, structure-aware filesystem recovery, signature-based carving, and an initial Qt 6 graphical workspace. No Python runtime is used by techBrute.
 
 ## Build techBrute
 
 Dependencies on Debian/Ubuntu:
 
 ```sh
-sudo apt install build-essential cmake util-linux smartmontools gddrescue testdisk sleuthkit
+sudo apt install build-essential cmake qt6-base-dev util-linux smartmontools gddrescue testdisk sleuthkit
 cmake -S tools/techbrute -B build/techbrute -DCMAKE_BUILD_TYPE=Release
 cmake --build build/techbrute --parallel
 sudo cmake --install build/techbrute
+
+# Launch the graphical workspace (when Qt 6 Widgets is installed)
+sudo techBrute -g
 ```
 
 Commands:
@@ -52,10 +55,10 @@ Do not run filesystem repair tools against the original failing device. This too
 
 ## CI
 
-GitHub Actions builds techBrute with CMake, checks the CLI help surface, and verifies that the Sleuth Kit recovery tool is available. The existing tOSERK scanner tests remain separate.
+GitHub Actions builds the techBrute CLI and Qt 6 GUI with CMake, checks the CLI help surface, and verifies that the Sleuth Kit recovery tool is available. The existing tOSERK scanner tests remain separate.
 
 ## Implementation status
 
-techBrute now has a native recovery pipeline covering raw acquisition, filesystem metadata inspection, structure-aware extraction, and signature carving. It is not a full forensic suite: no custom filesystem reconstruction engine, guaranteed recovery of overwritten data, filesystem repair, partition-table rewriting, hardware-level firmware recovery, or end-to-end bootable tRE/tOSERK image is delivered. Production signing keys, encrypted /base, and the tUH service are separate tOS architecture work.
+techBrute now has a native recovery pipeline covering raw acquisition, filesystem metadata inspection, structure-aware extraction, and signature carving. The graphical workspace currently covers device inventory, diagnostics, and the initial disk-imaging workflow; advanced recovery browsing, live USB event monitoring, and the independent tRE recovery compositor remain future implementation work. It is not a full forensic suite: no custom filesystem reconstruction engine, guaranteed recovery of overwritten data, filesystem repair, partition-table rewriting, hardware-level firmware recovery, or end-to-end bootable tRE/tOSERK image is delivered. Production signing keys, encrypted /base, and the tUH service are separate tOS architecture work.
 
 For more information, visit https://t-os.onepage.me.

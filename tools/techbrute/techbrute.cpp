@@ -12,6 +12,7 @@
 #include <iostream>
 #include <map>
 #include <optional>
+#include <regex>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -126,10 +127,16 @@ static bool exists_cmd(const char* name) {
 }
 static std::optional<bool> smart_health(const std::string& dev) {
     if(!exists_cmd("smartctl")) return std::nullopt;
-    int st=0; auto lines=run_capture({"smartctl","-H",dev},st);
-    std::string all; for(auto& l:lines) all+=l;
-    if(all.find("PASSED")!=std::string::npos || all.find("OK")!=std::string::npos) return true;
-    if(all.find("FAILED")!=std::string::npos || all.find("failing")!=std::string::npos) return false;
+    int st=0;
+    auto lines=run_capture({"smartctl","-j","-H",dev},st);
+    std::string json; for(const auto& line:lines) json+=line;
+    // smartctl exit bits 0-2 indicate command/open/communication errors;
+    // bit 3 indicates failing SMART health. Higher bits are warnings.
+    if(st & 0x08) return false;
+    if(st & 0x07) return std::nullopt;
+    std::smatch match;
+    static const std::regex passed(R"("smart_status"\s*:\s*\{[^}]*"passed"\s*:\s*(true|false))");
+    if(std::regex_search(json,match,passed)) return match[1].str()=="true";
     return std::nullopt;
 }
 static int inventory() {
@@ -152,7 +159,7 @@ static std::string findmnt_source(const fs::path& path) {
     if(st || lines.empty()) throw std::runtime_error("cannot identify destination filesystem with findmnt");
     return trim(lines.front());
 }
-static int rescue(const std::string& sourcePath,const std::string& imagePath) {
+static int rescue(const std::string& sourcePath,const std::string& imagePath,bool resumeExisting=false) {
     if(geteuid()!=0) throw std::runtime_error("imaging requires root; run from trusted tOS Live/tOSERK");
     if(!exists_cmd("ddrescue")) throw std::runtime_error("GNU ddrescue is required (package: gddrescue)");
     auto ds=devices(); const auto& src=find_device(ds,sourcePath);
@@ -162,9 +169,30 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath) {
     if(out.empty() || out.filename().empty()) throw std::runtime_error("image output must be a file path");
     fs::path parent=out.parent_path(); if(parent.empty()) parent=".";
     if(!fs::exists(parent) || !fs::is_directory(parent)) throw std::runtime_error("destination directory does not exist");
-    if(fs::exists(out)) throw std::runtime_error("refusing to overwrite an existing image; choose a new path");
     fs::path map=out; map += ".map";
-    if(fs::exists(map)) throw std::runtime_error("refusing to overwrite an existing mapfile");
+    fs::path identity=out; identity += ".techbrute-source";
+    if(resumeExisting) {
+        if(!fs::is_regular_file(out) || !fs::is_regular_file(map) || !fs::is_regular_file(identity))
+            throw std::runtime_error("resume requires the existing image, ddrescue mapfile, and .techbrute-source identity record");
+        std::map<std::string,std::string> saved;
+        std::ifstream meta(identity); std::string line;
+        while(std::getline(meta,line)) { auto pos=line.find('='); if(pos!=std::string::npos) saved[line.substr(0,pos)]=line.substr(pos+1); }
+        const auto& physical=physical_device(src,ds);
+        auto same=[&](const std::string& key,const std::string& now){return saved.count(key) && saved[key]==now;};
+        bool stableIdentityMatches=false;
+        if(saved.count("serial") && !saved["serial"].empty())
+            stableIdentityMatches=same("serial",physical.serial);
+        else if(saved.count("wwn") && !saved["wwn"].empty())
+            stableIdentityMatches=same("wwn",physical.wwn);
+        else
+            stableIdentityMatches=same("model",physical.model) && same("vendor",physical.vendor);
+        if(!same("size",physical.size) || !stableIdentityMatches)
+            throw std::runtime_error("REFUSED: source identity does not match the device recorded when this image was created");
+        std::cout<<"Verified source identity against saved image metadata. Resuming existing ddrescue map.\\n";
+    } else {
+        if(fs::exists(out) || fs::exists(map) || fs::exists(identity))
+            throw std::runtime_error("refusing to overwrite an existing image, mapfile, or source identity record");
+    }
     struct stat ss{}, ps{};
     if(stat(src.path.c_str(),&ss)!=0 || stat(parent.c_str(),&ps)!=0) throw std::runtime_error("cannot stat source or destination");
     if(!S_ISBLK(ss.st_mode)) throw std::runtime_error("source is not a block device");
@@ -189,7 +217,8 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath) {
     if(ec) throw std::runtime_error("cannot determine destination free space");
     unsigned long long required=0; try { required=std::stoull(src.size); } catch(...) { throw std::runtime_error("cannot determine source capacity"); }
     std::cout<<"Destination available: "<<human_size(std::to_string(space.available))<<".\n";
-    if(space.available<required) throw std::runtime_error("destination does not have enough free space for a full raw image");
+    if(!resumeExisting && space.available<required) throw std::runtime_error("destination does not have enough free space for a full raw image");
+    if(resumeExisting && space.available==0) throw std::runtime_error("destination has no free space to continue imaging");
     auto sh=smart_health(physical_device(src,ds).path);
     if(sh && !*sh) std::cerr<<"WARNING: source SMART health reports failure. Minimize power cycles; imaging will use a low-stress first pass.\n";
     else if(!sh) std::cerr<<"Source SMART health is unknown or unsupported.\n";
@@ -202,6 +231,7 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath) {
     std::cout<<"Initial pass complete. The mapfile is retained for resumable follow-up.\n";
     auto after=smart_health(physical_device(src,ds).path);
     if(after && !*after) std::cerr<<"WARNING: source health is failing after the first pass. Consider stopping rather than retrying.\n";
+    if(resumeExisting) { std::cout<<"Resume pass completed. Retry/scraping remains a separate explicit operation.\\n"; return 0; }
     std::cout<<"Run the retry phase now? It can stress failing media. Type RETRY to continue: "; answer.clear(); std::cin>>answer;
     if(answer=="RETRY") {
         auto beforeRetry=smart_health(physical_device(src,ds).path);
@@ -212,6 +242,60 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath) {
     return 0;
 }
 
+static int discover_image_partitions(const std::string& imagePath,const std::optional<std::string>& reportPath) {
+    struct stat st{};
+    if(stat(imagePath.c_str(),&st)!=0 || !S_ISREG(st.st_mode))
+        throw std::runtime_error("partition discovery requires an existing regular disk image");
+    if(!exists_cmd("mmls")) throw std::runtime_error("The Sleuth Kit mmls utility is required");
+    int status=0;
+    auto lines=run_capture({"mmls",imagePath},status);
+    if(status!=0) throw std::runtime_error("mmls could not read the image partition table");
+    static const std::regex row(R"(^\s*\d{3}:\s+\d{3}:\d{3}\s+(\d+)\s+(\d+)\s+(\d+)\s+(.+?)\s*$)");
+    struct Part { unsigned long long start,end,length; std::string description; };
+    std::vector<Part> parts;
+    for(const auto& line:lines) {
+        std::smatch m;
+        if(!std::regex_match(line,m,row)) continue;
+        try {
+            Part p{std::stoull(m[1].str()),std::stoull(m[2].str()),std::stoull(m[3].str()),m[4].str()};
+            if(p.length && p.end>=p.start) parts.push_back(std::move(p));
+        } catch(...) { continue; }
+    }
+    std::ostringstream output;
+    output<<"techBrute image partition discovery\nImage: "<<imagePath
+          <<"\nImage bytes: "<<static_cast<unsigned long long>(st.st_size)
+          <<"\n\nPartition\tStart sector\tEnd sector\tLength\tDescription\n";
+    for(size_t i=0;i<parts.size();++i)
+        output<<"par"<<(i+1)<<"\t"<<parts[i].start<<"\t"<<parts[i].end
+              <<"\t"<<parts[i].length<<"\t"<<parts[i].description<<"\n";
+    if(parts.empty()) output<<"No partition rows were recognized. Inspect raw mmls output below.\n";
+    output<<"\nRaw mmls output:\n";
+    for(const auto& line:lines) output<<line<<"\n";
+    std::cout<<output.str();
+    if(reportPath) {
+        fs::path report=*reportPath;
+        if(fs::exists(report)) throw std::runtime_error("refusing to overwrite existing partition discovery report");
+        std::ofstream out(report);
+        if(!out) throw std::runtime_error("cannot create partition discovery report");
+        out<<output.str();
+    }
+    return parts.empty()?3:0;
+}
+static int session_status(const std::string& imagePath) {
+    fs::path image=imagePath, map=image; map += ".map";
+    fs::path identity=image; identity += ".techbrute-source";
+    if(!fs::is_regular_file(image) || !fs::is_regular_file(map) || !fs::is_regular_file(identity))
+        throw std::runtime_error("session status requires image, .map, and .techbrute-source files");
+    std::cout<<"techBrute session status\\nImage: "<<image<<"\\nMap: "<<map<<"\\n";
+    std::ifstream meta(identity); std::string line;
+    while(std::getline(meta,line)) std::cout<<"Source identity: "<<line<<"\\n";
+    struct stat st{}; if(stat(image.c_str(),&st)==0)
+        std::cout<<"Image size: "<<human_size(std::to_string((unsigned long long)st.st_size))<<"\\n";
+    if(!exists_cmd("ddrescuelog"))
+        throw std::runtime_error("ddrescuelog is required to summarize the persistent mapfile (GNU ddrescue)");
+    std::cout<<"\\nMapfile progress summary:\\n";
+    return command({"ddrescuelog","--show-status",map.string()});
+}
 static int inspect_image(const std::string& image) {
     struct stat st{};
     if(stat(image.c_str(),&st)!=0 || !S_ISREG(st.st_mode))
@@ -398,10 +482,28 @@ static void print_device_diagnostics(std::ostream& out,const Device& source,cons
         }
         if(!matched) out<<"No matching current-boot kernel messages found (or access unavailable).\n";
     } else out<<"journalctl unavailable\n";
-    out<<"\n--- partition inventory ---\n";
-    for(const auto& d:ds) if(d.type=="part" && root_disk(d,ds)==physical.majmin)
+    out<<"\n--- partition inventory and storage layers ---\n";
+    bool hasLuks=false, hasLvm=false;
+    for(const auto& d:ds) if(d.type=="part" && root_disk(d,ds)==physical.majmin) {
         out<<d.path<<" size="<<human_size(d.size)<<" fstype="<<d.fstype
            <<" uuid="<<d.uuid<<" maj:min="<<d.majmin<<" mounts="<<d.mounts<<"\n";
+        std::string fsType=d.fstype;
+        std::transform(fsType.begin(),fsType.end(),fsType.begin(),[](unsigned char ch){return (char)std::tolower(ch);});
+        if(fsType=="crypto_luks") { hasLuks=true; out<<"  DETECTED: LUKS encrypted container; do not run filesystem recovery on this layer.\n"; }
+        if(fsType=="lvm2_member") { hasLvm=true; out<<"  DETECTED: LVM physical volume; inspect volume-group/logical-volume metadata before filesystem recovery.\n"; }
+        if(fsType.empty() && exists_cmd("blkid")) {
+            int probeStatus=0;
+            auto probe=run_capture({"blkid","-p","-o","value","-s","TYPE",d.path},probeStatus);
+            if(probeStatus==0 && !probe.empty()) {
+                auto detected=trim(probe.front());
+                if(detected=="crypto_LUKS") { hasLuks=true; out<<"  DETECTED by read-only blkid probe: LUKS encrypted container.\n"; }
+                if(detected=="LVM2_member") { hasLvm=true; out<<"  DETECTED by read-only blkid probe: LVM physical volume.\n"; }
+            }
+        }
+    }
+    out<<"Storage-layer summary: LUKS="<<(hasLuks?"present":"not detected")
+       <<", LVM="<<(hasLvm?"present":"not detected")
+       <<". Absence of a signature is not proof that no such layer exists.\n";
     out<<"\nSafety note: identity/capacity metadata is diagnostic, not proof of genuine capacity. "
           "No destructive capacity test is run against the source device.\n";
 }
@@ -548,7 +650,14 @@ static int interactive() {
     char date[16]{}; std::strftime(date,sizeof(date),"%Y-%m-%d",&local);
     fs::path image=fs::path(root)/"techBrute"/date/"dev"/src.name/"Images"/(src.name+".img");
     std::cout<<"\nImage will be saved to "<<image<<"\n";
-    return rescue(src.path,image.string());
+    int imageStatus=rescue(src.path,image.string());
+    if(imageStatus!=0) return imageStatus;
+    fs::path session=image.parent_path().parent_path();
+    fs::path partitionReport=session/"Reports"/"ImagePartitionMap.txt";
+    std::cout<<"Imaging completed. Discovering partition offsets from the image...\n";
+    int mapStatus=discover_image_partitions(image.string(),partitionReport.string());
+    if(mapStatus!=0) std::cerr<<"Partition discovery did not identify a supported partition table; preserve the image and mapfile.\n";
+    return mapStatus;
 }
 static int recover_automatic(const std::string& sourcePath,const std::string& root) {
     auto ds=devices();
@@ -560,7 +669,14 @@ static int recover_automatic(const std::string& sourcePath,const std::string& ro
     if(!localtime_r(&now,&local)) throw std::runtime_error("cannot determine local date");
     char date[16]{}; std::strftime(date,sizeof(date),"%Y-%m-%d",&local);
     fs::path image=fs::path(root)/"techBrute"/date/"dev"/src.name/"Images"/(src.name+".img");
-    return rescue(src.path,image.string());
+    int imageStatus=rescue(src.path,image.string());
+    if(imageStatus!=0) return imageStatus;
+    fs::path session=image.parent_path().parent_path();
+    fs::path partitionReport=session/"Reports"/"ImagePartitionMap.txt";
+    std::cout<<"Imaging completed. Discovering partition offsets from the image...\n";
+    int mapStatus=discover_image_partitions(image.string(),partitionReport.string());
+    if(mapStatus!=0) std::cerr<<"Partition discovery did not identify a supported partition table; preserve the image and mapfile.\n";
+    return mapStatus;
 }
 static int launch_gui() {
     if(!exists_cmd("techbrute-gui"))
@@ -570,7 +686,7 @@ static int launch_gui() {
 
 static void usage() {
     std::cout<<"techBrute — automatic storage detection and data recovery\n\n"
-      <<"Usage:\n  sudo techBrute                 (auto-detect and interactive workflow)\n  sudo techBrute recover [/dev/sdX] [recovery-root]\n  sudo techBrute scan [/dev/sdX]\n  sudo techBrute resume\n  sudo techBrute status\n  sudo techBrute -g              (full graphical interface)\n  techbrute inventory\n  techbrute health /dev/sdX\n  techbrute report /dev/sdX [report.txt]\n  sudo techbrute prepare-session /dev/sdX /recovery\n"
+      <<"Usage:\n  sudo techBrute                 (auto-detect and interactive workflow)\n  sudo techBrute recover [/dev/sdX] [recovery-root]\n  sudo techBrute scan [/dev/sdX]\n  sudo techBrute resume /dev/sdX /path/disk.img\n  techbrute status /path/disk.img\n  techbrute partition-map /path/disk.img [report.txt]\n  sudo techBrute -g              (full graphical interface)\n  techbrute inventory\n  techbrute health /dev/sdX\n  techbrute report /dev/sdX [report.txt]\n  sudo techbrute prepare-session /dev/sdX /recovery\n"
       <<"  techbrute rescue-image /dev/sdX /path/on/other-drive/disk.img\n"
       <<"  techbrute filesystem-info /path/disk.img [partition-start-sector]\n"
       <<"  sudo techbrute structure-rescue /path/disk.img /mnt/healthy/recovered [deleted|allocated|all] [partition-start-sector]\n"
@@ -594,8 +710,11 @@ int main(int argc,char** argv) {
             if(argc==2) { auto ds=devices(); const auto& src=choose_source(ds); return recover_automatic(src.path,argc==4?argv[3]:"/recovery"); }
             return recover_automatic(argv[2],argc==4?argv[3]:"/recovery");
         }
-        if(cmd=="resume") throw std::runtime_error("resume discovery is not implemented yet; use rescue-image with the original source, image, and .map paths");
-        if(cmd=="status") throw std::runtime_error("session status discovery is not implemented yet");
+        if(cmd=="resume" && argc==4) return rescue(argv[2],argv[3],true);
+        if(cmd=="resume") throw std::runtime_error("usage: sudo techbrute resume /dev/sdX /recovery/path/disk.img (requires the matching .map and .techbrute-source files)");
+        if(cmd=="partition-map" && (argc==3 || argc==4)) return discover_image_partitions(argv[2],argc==4?std::optional<std::string>(argv[3]):std::nullopt);
+        if(cmd=="status" && argc==3) return session_status(argv[2]);
+        if(cmd=="status") throw std::runtime_error("usage: techbrute status /recovery/path/disk.img");
         if(cmd=="prepare-session" && argc==4) return prepare_session(argv[2],argv[3]);
         if(cmd=="health" && argc==3) return health(argv[2]);
         if(cmd=="report" && (argc==3 || argc==4)) return report_device(argv[2],argc==4?std::optional<std::string>(argv[3]):std::nullopt);

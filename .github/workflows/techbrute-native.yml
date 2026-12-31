@@ -10,18 +10,29 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install build tools and recovery backends
-        run: sudo apt-get update && sudo apt-get install -y cmake g++ sleuthkit
+        run: sudo apt-get update && sudo apt-get install -y cmake g++ qt6-base-dev sleuthkit gddrescue testdisk smartmontools util-linux
       - name: Configure
         run: cmake -S tools/techbrute -B build/techbrute -DCMAKE_BUILD_TYPE=Release
       - name: Build
         run: cmake --build build/techbrute --parallel 2
       - name: CLI and recovery backend smoke tests
+        shell: bash
         run: |
           build/techbrute/techbrute --help | tee /tmp/techbrute-help.txt
           grep -q "structure-rescue" /tmp/techbrute-help.txt
           grep -q "filesystem-info" /tmp/techbrute-help.txt
           grep -q "prepare-session" /tmp/techbrute-help.txt
           grep -q "report /dev/sdX" /tmp/techbrute-help.txt
+          grep -q "resume /dev/sdX" /tmp/techbrute-help.txt
+          grep -q "status /path/disk.img" /tmp/techbrute-help.txt
+          grep -q "partition-map /path/disk.img" /tmp/techbrute-help.txt
+          mkdir -p /tmp/techbrute-test-bin /tmp/techbrute-test
+          printf '%s\n' '#!/bin/sh' "echo '001: 000:000 0000002048 0000206847 0000204800 Linux filesystem'" > /tmp/techbrute-test-bin/mmls
+          chmod +x /tmp/techbrute-test-bin/mmls
+          touch /tmp/techbrute-test/disk.img
+          PATH="/tmp/techbrute-test-bin:$PATH" build/techbrute/techbrute partition-map /tmp/techbrute-test/disk.img /tmp/techbrute-test/partition-map.txt
+          grep -Fq "$(printf 'par1\t2048\t206847\t204800')" /tmp/techbrute-test/partition-map.txt
+          test -x build/techbrute/techbrute-gui
           tsk_recover -V
           mmls -V
           fsstat -V
