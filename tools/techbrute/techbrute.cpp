@@ -253,7 +253,6 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
     const int kmsgFd=open("/dev/kmsg",O_RDONLY|O_NONBLOCK|O_CLOEXEC);
     if(kmsgFd>=0) (void)lseek(kmsgFd,0,SEEK_END);
     const std::string usbPortToken=fs::path(usbPortPath).filename().string();
-    bool testEventConsumed=false;
     auto stopForDeviceFailure=[&](const std::string& reason) {
         std::cerr<<"CRITICAL: "<<reason<<" Stopping ddrescue and preserving the image, mapfile and identity record.\n";
         if(kmsgFd>=0) close(kmsgFd);
@@ -285,22 +284,6 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
                     const auto failure=power_event_failure(payload,usbPortToken);
                     if(!failure.empty()) return stopForDeviceFailure(failure);
                 }
-            }
-        }
-        if(testVirtualSource && !testEventConsumed) {
-            const char* event=getenv("TECHBRUTE_TEST_POWER_EVENT");
-            if(event) {
-                testEventConsumed=true;
-                const auto failure=power_event_failure(event,usbPortToken);
-                if(!failure.empty()) return stopForDeviceFailure(failure);
-            }
-        }
-        if(testVirtualSource && !testEventConsumed) {
-            const char* event=getenv("TECHBRUTE_TEST_KERNEL_EVENT");
-            if(event) {
-                testEventConsumed=true;
-                const auto failure=classify_kernel_failure(event);
-                if(!failure.empty()) return stopForDeviceFailure(failure);
             }
         }
         if(kmsgFd>=0) {
