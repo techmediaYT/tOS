@@ -1,0 +1,209 @@
+// techBrute: native storage diagnostics and resumable recovery imaging.
+// No Python runtime is required. Destructive operations are deliberately absent.
+#include <algorithm>
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <optional>
+#include <sstream>
+#include <string>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <sys/ioctl.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <linux/fs.h>
+#include <vector>
+
+namespace fs = std::filesystem;
+
+struct Device {
+    std::string name, path, type, pkname, model, vendor, serial, wwn;
+    std::string tran, fstype, uuid, mounts, size, ro, rm, majmin;
+};
+
+static std::string trim(std::string s) {
+    auto a=s.find_first_not_of(" \t\r\n");
+    if(a==std::string::npos) return {};
+    auto b=s.find_last_not_of(" \t\r\n");
+    return s.substr(a,b-a+1);
+}
+static std::map<std::string,std::string> parse_pairs(const std::string& line) {
+    std::map<std::string,std::string> out;
+    size_t i=0;
+    while(i<line.size()) {
+        while(i<line.size() && line[i]==' ') ++i;
+        size_t eq=line.find('=',i); if(eq==std::string::npos) break;
+        std::string key=line.substr(i,eq-i); i=eq+1;
+        std::string val;
+        if(i<line.size() && line[i]=='"') {
+            ++i;
+            while(i<line.size()) {
+                if(line[i]=='\\' && i+1<line.size()) { val+=line[i+1]; i+=2; }
+                else if(line[i]=='"') { ++i; break; }
+                else val+=line[i++];
+            }
+        } else {
+            size_t end=line.find(' ',i); if(end==std::string::npos) end=line.size();
+            val=line.substr(i,end-i); i=end;
+        }
+        out[key]=val;
+    }
+    return out;
+}
+static std::vector<std::string> run_capture(const std::vector<std::string>& args, int& status) {
+    int pipefd[2]; if(pipe(pipefd)!=0) throw std::runtime_error("pipe failed");
+    pid_t pid=fork(); if(pid<0) throw std::runtime_error("fork failed");
+    if(pid==0) {
+        dup2(pipefd[1],STDOUT_FILENO); close(pipefd[0]); close(pipefd[1]);
+        std::vector<char*> av; for(const auto& a:args) av.push_back(const_cast<char*>(a.c_str()));
+        av.push_back(nullptr); execvp(av[0],av.data()); _exit(127);
+    }
+    close(pipefd[1]); FILE* f=fdopen(pipefd[0],"r");
+    std::vector<std::string> lines; char* buf=nullptr; size_t cap=0; ssize_t n;
+    while((n=getline(&buf,&cap,f))!=-1) lines.emplace_back(buf,(size_t)n);
+    free(buf); fclose(f); int st=0; waitpid(pid,&st,0);
+    status=WIFEXITED(st)?WEXITSTATUS(st):128; return lines;
+}
+static std::vector<Device> devices() {
+    int st=0;
+    auto lines=run_capture({"lsblk","-P","-b","-o","NAME,PATH,TYPE,PKNAME,MODEL,VENDOR,SERIAL,WWN,TRAN,FSTYPE,UUID,MOUNTPOINTS,SIZE,RO,RM,MAJ:MIN"},st);
+    if(st!=0) throw std::runtime_error("lsblk failed; install util-linux");
+    std::vector<Device> out;
+    for(auto& line:lines) {
+        auto p=parse_pairs(line); Device d;
+        d.name=p["NAME"]; d.path=p["PATH"]; d.type=p["TYPE"]; d.pkname=p["PKNAME"];
+        d.model=p["MODEL"]; d.vendor=p["VENDOR"]; d.serial=p["SERIAL"]; d.wwn=p["WWN"];
+        d.tran=p["TRAN"]; d.fstype=p["FSTYPE"]; d.uuid=p["UUID"]; d.mounts=p["MOUNTPOINTS"];
+        d.size=p["SIZE"]; d.ro=p["RO"]; d.rm=p["RM"]; d.majmin=p["MAJ:MIN"];
+        out.push_back(d);
+    }
+    return out;
+}
+static std::string human_size(const std::string& s) {
+    try { double n=std::stod(s); const char* u[]={"B","KiB","MiB","GiB","TiB"}; int i=0;
+        while(n>=1024 && i<4){n/=1024;++i;} std::ostringstream o; o.precision(3); o<<std::fixed<<n<<" "<<u[i]; return o.str();
+    } catch(...) { return s; }
+}
+static const Device& find_device(const std::vector<Device>& ds,const std::string& p) {
+    fs::path requested(p); std::error_code ec; auto canonical=fs::canonical(requested,ec).string();
+    for(const auto& d:ds) if(d.path==p || (!ec && d.path==canonical) || d.name==requested.filename().string()) return d;
+    throw std::runtime_error("device not found in lsblk inventory: "+p);
+}
+static std::string root_disk(const Device& d,const std::vector<Device>& ds) {
+    const Device* cur=&d; int hops=0;
+    while(!cur->pkname.empty() && hops++<16) {
+        auto it=std::find_if(ds.begin(),ds.end(),[&](const Device& x){return x.name==cur->pkname;});
+        if(it==ds.end()) throw std::runtime_error("cannot prove physical parent of "+d.path);
+        cur=&*it;
+    }
+    if(hops>=16 || (cur->type!="disk" && cur->type!="mpath"))
+        throw std::runtime_error("cannot safely resolve a physical disk for "+d.path);
+    return cur->majmin;
+}
+static int command(const std::vector<std::string>& args) {
+    pid_t pid=fork(); if(pid<0) return 127;
+    if(pid==0) { std::vector<char*> av; for(const auto& a:args) av.push_back(const_cast<char*>(a.c_str())); av.push_back(nullptr); execvp(av[0],av.data()); _exit(127); }
+    int st=0; waitpid(pid,&st,0); return WIFEXITED(st)?WEXITSTATUS(st):128;
+}
+static bool exists_cmd(const char* name) {
+    const char* path=getenv("PATH"); if(!path) return false; std::stringstream ss(path); std::string d;
+    while(std::getline(ss,d,':')) if(access((d+"/"+name).c_str(),X_OK)==0) return true;
+    return false;
+}
+static std::optional<bool> smart_health(const std::string& dev) {
+    if(!exists_cmd("smartctl")) return std::nullopt;
+    int st=0; auto lines=run_capture({"smartctl","-H",dev},st);
+    std::string all; for(auto& l:lines) all+=l;
+    if(all.find("PASSED")!=std::string::npos || all.find("OK")!=std::string::npos) return true;
+    if(all.find("FAILED")!=std::string::npos || all.find("failing")!=std::string::npos) return false;
+    return std::nullopt;
+}
+static int inventory() {
+    auto ds=devices();
+    std::cout<<"NAME\tTYPE\tSIZE\tMODEL\tTRANSPORT\tRO\tRM\tFILESYSTEM\tMOUNTPOINTS\n";
+    for(const auto& d:ds) std::cout<<d.path<<"\t"<<d.type<<"\t"<<human_size(d.size)<<"\t"<<d.vendor<<" "<<d.model<<"\t"<<d.tran<<"\t"<<d.ro<<"\t"<<d.rm<<"\t"<<d.fstype<<"\t"<<d.mounts<<"\n";
+    return 0;
+}
+static int health(const std::string& dev) {
+    if(!exists_cmd("smartctl")) { std::cerr<<"smartctl is not installed (smartmontools); health is unknown.\n"; return 2; }
+    int st=0; auto lines=run_capture({"smartctl","-a",dev},st);
+    for(auto& l:lines) std::cout<<l;
+    if(st & 0x08) std::cerr<<"WARNING: SMART reports a failing health status.\n";
+    else if(st==0) std::cout<<"SMART command completed; interpret device-specific attributes as well as overall status.\n";
+    else std::cerr<<"SMART returned status "<<st<<"; health may be unavailable or contain warnings.\n";
+    return st?2:0;
+}
+static std::string findmnt_source(const fs::path& path) {
+    int st=0; auto lines=run_capture({"findmnt","-n","-o","SOURCE","--target",path.string()},st);
+    if(st || lines.empty()) throw std::runtime_error("cannot identify destination filesystem with findmnt");
+    return trim(lines.front());
+}
+static int rescue(const std::string& sourcePath,const std::string& imagePath) {
+    if(geteuid()!=0) throw std::runtime_error("imaging requires root; run from trusted tOS Live/tOSERK");
+    if(!exists_cmd("ddrescue")) throw std::runtime_error("GNU ddrescue is required (package: gddrescue)");
+    auto ds=devices(); const auto& src=find_device(ds,sourcePath);
+    if(src.type!="disk" && src.type!="part") throw std::runtime_error("source must be a whole disk or partition");
+    if(src.ro=="1") std::cout<<"Source is already marked read-only.\n";
+    fs::path out=imagePath;
+    if(out.empty() || out.filename().empty()) throw std::runtime_error("image output must be a file path");
+    fs::path parent=out.parent_path(); if(parent.empty()) parent=".";
+    if(!fs::exists(parent) || !fs::is_directory(parent)) throw std::runtime_error("destination directory does not exist");
+    if(fs::exists(out)) throw std::runtime_error("refusing to overwrite an existing image; choose a new path");
+    fs::path map=out; map += ".map";
+    if(fs::exists(map)) throw std::runtime_error("refusing to overwrite an existing mapfile");
+    struct stat ss{}, ps{};
+    if(stat(src.path.c_str(),&ss)!=0 || stat(parent.c_str(),&ps)!=0) throw std::runtime_error("cannot stat source or destination");
+    if(!S_ISBLK(ss.st_mode)) throw std::runtime_error("source is not a block device");
+    if(major(ss.st_rdev)==major(ps.st_dev) && minor(ss.st_rdev)==minor(ps.st_dev))
+        throw std::runtime_error("REFUSED: destination is on the scanned source device");
+    std::string destSource=findmnt_source(parent);
+    const Device& destDev=find_device(ds,destSource);
+    std::string srcRoot=root_disk(src,ds), dstRoot=root_disk(destDev,ds);
+    if(srcRoot==dstRoot) throw std::runtime_error("REFUSED: source and destination resolve to the same physical disk");
+    auto dh=smart_health(destDev.path);
+    if(dh && !*dh) {
+        std::cerr<<"CRITICAL WARNING: This drive has signs of critical damage. We recommend to not save the recovered data to this drive.\n";
+        throw std::runtime_error("destination SMART health check failed; recovery refused");
+    }
+    if(!dh) std::cerr<<"WARNING: destination SMART health is unknown. Install smartmontools and assess the drive before recovery.\n";
+    std::error_code ec; auto space=fs::space(parent,ec);
+    if(!ec) std::cout<<"Destination available: "<<human_size(std::to_string(space.available))<<". Ensure it exceeds the source capacity ("<<human_size(src.size)<<").\n";
+    std::cout<<"Source: "<<src.path<<" ("<<human_size(src.size)<<")\nImage: "<<out<<"\nMap: "<<map<<"\n";
+    std::cout<<"This creates a disk image on a separate filesystem. It does not repair or modify the source.\n";
+    std::cout<<"Type RECOVER to start the first, low-stress pass: "; std::string answer; std::cin>>answer;
+    if(answer!="RECOVER") { std::cout<<"Cancelled.\n"; return 1; }
+    int rc=command({"ddrescue","--force","--no-scrape",src.path,out.string(),map.string()});
+    if(rc!=0) { std::cerr<<"Initial pass stopped with status "<<rc<<". Re-run the same command to resume from the mapfile.\n"; return rc; }
+    std::cout<<"Initial pass complete. The mapfile is retained for resumable follow-up.\n";
+    std::cout<<"Run the retry phase now? It can stress failing media. Type RETRY to continue: "; answer.clear(); std::cin>>answer;
+    if(answer=="RETRY") {
+        int rr=command({"ddrescue","--direct","--force","--retry-passes=3",src.path,out.string(),map.string()});
+        if(rr!=0) { std::cerr<<"Retry phase stopped with status "<<rr<<"; rerun to resume.\n"; return rr; }
+    } else std::cout<<"Retry phase skipped. You can resume later with the same source, image, and mapfile.\n";
+    return 0;
+}
+static void usage() {
+    std::cout<<"techBrute — storage diagnostics and data recovery\n\n"
+      <<"Usage:\n  techbrute inventory\n  techbrute health /dev/sdX\n"
+      <<"  techbrute rescue-image /dev/sdX /path/on/other-drive/disk.img\n\n"
+      <<"rescue-image uses GNU ddrescue with a persistent .map file. It refuses\n"
+      <<"same-physical-disk destinations and existing output files. No filesystem\n"
+      <<"repair, formatting, or source writes are performed.\n";
+}
+int main(int argc,char** argv) {
+    try {
+        if(argc<2) { usage(); return 0; }
+        std::string cmd=argv[1];
+        if(cmd=="inventory") return inventory();
+        if(cmd=="health" && argc==3) return health(argv[2]);
+        if(cmd=="rescue-image" && argc==4) return rescue(argv[2],argv[3]);
+        usage(); return 2;
+    } catch(const std::exception& e) { std::cerr<<"techBrute: "<<e.what()<<"\n"; return 2; }
+}
