@@ -212,6 +212,61 @@ static std::optional<bool> smart_health(const std::string& dev) {
     if(std::regex_search(json,match,passed)) return match[1].str()=="true";
     return std::nullopt;
 }
+static bool usb_hardware_id_present(const std::string& id) {
+    auto colon=id.find(':');
+    if(colon==std::string::npos) return false;
+    std::string wanted=id;
+    std::transform(wanted.begin(),wanted.end(),wanted.begin(),[](unsigned char x){return (char)std::tolower(x);});
+    std::error_code ec;
+    for(const auto& entry:fs::directory_iterator("/sys/bus/usb/devices",ec)) {
+        auto vid=read_sysfs_value(entry.path()/"idVendor");
+        auto pid=read_sysfs_value(entry.path()/"idProduct");
+        if(vid.empty() || pid.empty()) continue;
+        std::string found=vid+":"+pid;
+        std::transform(found.begin(),found.end(),found.begin(),[](unsigned char x){return (char)std::tolower(x);});
+        if(found==wanted) return true;
+    }
+    return false;
+}
+static int device_state(const std::string& blockPath,const std::optional<std::string>& expectedUsbId) {
+    struct stat st{};
+    if(stat(blockPath.c_str(),&st)!=0 || !S_ISBLK(st.st_mode)) {
+        if(expectedUsbId && usb_hardware_id_present(*expectedUsbId)) {
+            std::cerr<<"CRITICAL: DEVICE DETECTED — STORAGE UNAVAILABLE. USB Hardware ID "<<*expectedUsbId
+                     <<" is still enumerated, but "<<blockPath<<" is absent. Do not retry I/O; preserve the recovery session.\n";
+            return 3;
+        }
+        std::cerr<<"CRITICAL: DEVICE DISCONNECTED. No storage block node is available at "<<blockPath<<". Preserve the recovery session.\n";
+        return 3;
+    }
+    if(!exists_cmd("timeout") || !exists_cmd("blockdev")) {
+        std::cerr<<"DEVICE DETECTED — communication health cannot be tested (timeout and blockdev are required).\n";
+        return 2;
+    }
+    int status=0;
+    auto result=run_capture({"timeout","3s","blockdev","--getsize64",blockPath},status);
+    if(status!=0 || result.empty()) {
+        std::cerr<<"CRITICAL: DEVICE NOT RESPONDING. The block node exists, but a bounded storage-capacity request failed or timed out. Stop recovery I/O and preserve the session.\n";
+        return 4;
+    }
+    std::cout<<"DEVICE DETECTED — STORAGE RESPONDING. Capacity: "<<trim(result.front())<<" bytes.\n";
+    if(expectedUsbId) {
+        const auto ds=devices();
+        const auto& d=find_device(ds,blockPath);
+        const auto actual=usb_hardware_identity(d).value();
+        if(actual.empty()) {
+            std::cerr<<"WARNING: USB Hardware ID could not be verified; do not treat this as proof of identity.\n";
+            return 2;
+        }
+        if(actual!=*expectedUsbId) {
+            std::cerr<<"CRITICAL: DEVICE IDENTITY CHANGED. Expected "<<*expectedUsbId<<", detected "<<actual
+                     <<". The controller may have changed mode or the device may have suffered hardware failure. Recovery resume is unsafe.\n";
+            return 5;
+        }
+        std::cout<<"USB Hardware ID verified: "<<actual<<"\n";
+    }
+    return 0;
+}
 static int inventory() {
     auto ds=devices();
     std::cout<<"NAME\tTYPE\tSIZE\tMODEL\tTRANSPORT\tRO\tRM\tFILESYSTEM\tMOUNTPOINTS\n";
@@ -833,7 +888,7 @@ static int launch_gui() {
 
 static void usage() {
     std::cout<<"techBrute — automatic storage detection and data recovery\n\n"
-      <<"Usage:\n  sudo techBrute                 (auto-detect and interactive workflow)\n  sudo techBrute recover [/dev/sdX] [recovery-root]\n  sudo techBrute scan [/dev/sdX]\n  sudo techBrute resume /dev/sdX /path/disk.img\n  techbrute status /path/disk.img\n  techbrute partition-map /path/disk.img [report.txt]\n  sudo techBrute -g              (full graphical interface)\n  techbrute inventory\n  techbrute health /dev/sdX\n  techbrute report /dev/sdX [report.txt]\n  sudo techbrute prepare-session /dev/sdX /recovery\n"
+      <<"Usage:\n  sudo techBrute                 (auto-detect and interactive workflow)\n  sudo techBrute recover [/dev/sdX] [recovery-root]\n  sudo techBrute scan [/dev/sdX]\n  sudo techBrute resume /dev/sdX /path/disk.img\n  techbrute status /path/disk.img\n  techbrute partition-map /path/disk.img [report.txt]\n  sudo techBrute -g              (full graphical interface)\n  techbrute inventory\n  techbrute device-state /dev/sdX [expected-VID:PID]\n  techbrute health /dev/sdX\n  techbrute report /dev/sdX [report.txt]\n  sudo techbrute prepare-session /dev/sdX /recovery\n"
       <<"  techbrute rescue-image /dev/sdX /path/on/other-drive/disk.img\n"
       <<"  techbrute filesystem-info /path/disk.img [partition-start-sector]\n"
       <<"  sudo techbrute structure-rescue /path/disk.img /mnt/healthy/recovered [deleted|allocated|all] [partition-start-sector]\n"
@@ -851,6 +906,8 @@ int main(int argc,char** argv) {
         if(cmd=="--help" || cmd=="-h" || cmd=="help") { usage(); return 0; }
         if(cmd=="-g" || cmd=="--gui") return launch_gui();
         if(cmd=="inventory") return inventory();
+        if(cmd=="device-state" && (argc==3 || argc==4)) return device_state(argv[2],argc==4?std::optional<std::string>(argv[3]):std::nullopt);
+        if(cmd=="device-state") throw std::runtime_error("usage: techbrute device-state /dev/sdX [expected-VID:PID]");
         if(cmd=="scan" && argc==2) { auto ds=devices(); const auto& src=choose_source(ds); return report_device(src.path,std::nullopt); }
         if(cmd=="scan" && argc==3) return report_device(argv[2],std::nullopt);
         if(cmd=="recover" && argc<=4) {
