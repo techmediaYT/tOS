@@ -456,6 +456,10 @@ static int prepare_session(const std::string& sourcePath,const std::string& reco
     fs::create_directories(session/"Logs",ec); if(ec) throw std::runtime_error("cannot create Logs directory: "+ec.message());
     fs::create_directories(session/"Reports",ec); if(ec) throw std::runtime_error("cannot create Reports directory: "+ec.message());
     std::cout<<"Recovery session prepared: "<<session<<"\n";
+    for(const auto& reportPath:{session/"Reports"/"DeviceReport.txt",session/"Reports"/"PartitionMap.txt",session/"Logs"/"Detection.txt"}) {
+        if(fs::exists(reportPath))
+            throw std::runtime_error("refusing to overwrite existing session report: "+reportPath.string()+"; choose a fresh dated session root or archive the previous session");
+    }
     std::ofstream deviceReport(session/"Reports"/"DeviceReport.txt");
     if(!deviceReport) throw std::runtime_error("cannot create DeviceReport.txt");
     print_device_diagnostics(deviceReport,source,ds);
