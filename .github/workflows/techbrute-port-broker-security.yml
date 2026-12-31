@@ -1,0 +1,63 @@
+name: techBrute port broker security test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  port-broker-security:
+    name: techBrute ↔ techPowerDetector security boundary
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out tOS
+        uses: actions/checkout@v4
+
+      - name: Install build and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ python3 util-linux qt6-base-dev qt6-wayland-dev qt6-wayland-private-dev qt6-base-private-dev
+
+      - name: Configure techBrute
+        run: cmake -S tools/techbrute -B build/techbrute -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build techBrute, techPowerDetector and techPortBroker
+        run: |
+          cmake --build build/techbrute --parallel 2
+          cmake --build build/techbrute --target techpowerdetector techportbroker --parallel 2
+          test -x build/techbrute/techbrute
+          test -x build/techbrute/techpowerdetector
+          test -x build/techbrute/techportbroker
+
+      - name: Smoke-test detector fail-closed configuration
+        run: |
+          build/techbrute/techpowerdetector --help
+          printf '# intentionally empty\n' > /tmp/techpowerdetector-empty.conf
+          if build/techbrute/techpowerdetector --config /tmp/techpowerdetector-empty.conf --validate-config > /tmp/tpd-config.log 2>&1; then
+            echo "FAIL: detector accepted an empty sensor configuration"
+            exit 1
+          fi
+          grep -Fq 'no [port X-Y] sensor sections configured' /tmp/tpd-config.log
+
+      - name: Validate broker security test
+        run: python3 -m py_compile tools/techbrute/tests/techportbroker_security_test.py
+
+      - name: Run broker authorization and fail-closed tests
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/techbrute-port-broker-report"
+          set +e
+          TECHPORTBROKER_BIN="$GITHUB_WORKSPACE/build/techbrute/techportbroker" \
+            python3 tools/techbrute/tests/techportbroker_security_test.py 2>&1 | tee "$GITHUB_WORKSPACE/techbrute-port-broker-report/security-test.log"
+          test_rc=${PIPESTATUS[0]}
+          exit "$test_rc"
+
+      - name: Upload port broker security report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: techbrute-port-broker-security-report
+          path: techbrute-port-broker-report/
+          if-no-files-found: warn
+          retention-days: 14
