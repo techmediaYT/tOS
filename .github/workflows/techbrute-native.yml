@@ -10,7 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install build tools and recovery backends
-        run: sudo apt-get update && sudo apt-get install -y cmake g++ qt6-base-dev sleuthkit
+        run: sudo apt-get update && sudo apt-get install -y cmake g++ qt6-base-dev sleuthkit gddrescue testdisk smartmontools util-linux
       - name: Configure
         run: cmake -S tools/techbrute -B build/techbrute -DCMAKE_BUILD_TYPE=Release
       - name: Build
@@ -22,6 +22,8 @@ jobs:
           grep -q "filesystem-info" /tmp/techbrute-help.txt
           grep -q "prepare-session" /tmp/techbrute-help.txt
           grep -q "report /dev/sdX" /tmp/techbrute-help.txt
+          grep -q "resume /dev/sdX" /tmp/techbrute-help.txt
+          grep -q "status /path/disk.img" /tmp/techbrute-help.txt
           test -x build/techbrute/techbrute-gui
           tsk_recover -V
           mmls -V
