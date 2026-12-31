@@ -18,6 +18,8 @@ install(FILES techpowerdetector.conf.example
     DESTINATION etc RENAME techpowerdetector.conf.example)
 install(FILES techpowerdetector.service
     DESTINATION lib/systemd/system)
+install(FILES TECHPOWERDETECTOR_PROTOCOL.md
+    DESTINATION share/doc/techbrute)
 
 # The graphical workspace is built when Qt 6 Widgets development files are
 # available. The CLI remains independently buildable on minimal recovery media.
