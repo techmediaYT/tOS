@@ -28,7 +28,15 @@ try:
     except KeyError: subprocess.check_call(["useradd","--system","--no-create-home","--shell","/usr/sbin/nologin","techpowerdetector"])
     assert request("REQUEST 1-2 ENABLE_PORT","techpowerdetector").startswith("DENIED only privileged"), "tPD was able to issue a privileged operation"
     assert request("EVENT 1-2 POWER_OVERCURRENT","techpowerdetector").startswith("ACK FAULT_LATCHED POWER_OVERCURRENT")
-    assert request("REQUEST 1-2 STATUS").startswith("STATUS FAULT_LATCHED POWER_OVERCURRENT")
+    server.terminate()
+    try: server.wait(timeout=3)
+    except subprocess.TimeoutExpired: server.kill(); server.wait()
+    server=subprocess.Popen([binary,"--serve"],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True)
+    for _ in range(100):
+        if os.path.exists(path): break
+        if server.poll() is not None: raise RuntimeError(server.stderr.read())
+        time.sleep(.05)
+    assert request("REQUEST 1-2 STATUS").startswith("STATUS FAULT_LATCHED POWER_OVERCURRENT"), "fault was not restored after broker restart"
     assert request("REQUEST 1-2 ENABLE_PORT").startswith("DENIED safety fault latched"), "unsafe enable was not blocked"
     assert request("REQUEST 1-2 RESET_PORT").startswith("DENIED safety fault latched"), "unsafe reset was not blocked"
     assert request("EVENT 1-2 TELEMETRY_OK","techpowerdetector").startswith("ACK FAULT_LATCHED"), "healthy telemetry cleared a latched fault"
