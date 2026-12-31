@@ -202,10 +202,11 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
     setpgid(pid,pid);
     int status=0;
     const int kmsgFd=open("/dev/kmsg",O_RDONLY|O_NONBLOCK|O_CLOEXEC);
+    if(kmsgFd>=0) (void)lseek(kmsgFd,0,SEEK_END);
     if(kmsgFd<0 && !testVirtualSource) std::cerr<<"WARNING: kernel event monitor unavailable; /dev/kmsg could not be opened. USB overcurrent/controller events may not be observed.\\n";
     bool testEventConsumed=false;
     auto stopForDeviceFailure=[&](const std::string& reason) {
-        std::cerr<<"CRITICAL: "<<reason<<" Stopping ddrescue and preserving the image, mapfile and identity record.\\n";
+        std::cerr<<"CRITICAL: "<<reason<<" Stopping ddrescue and preserving the image, mapfile and identity record.\n";
         if(kmsgFd>=0) close(kmsgFd);
         kill(-pid,SIGTERM);
         for(int i=0;i<20;++i) {
@@ -250,24 +251,32 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
                 }
             }
         }
-        struct stat sourceStat{};
-        if(stat(sourcePath.c_str(),&sourceStat)!=0 || !S_ISBLK(sourceStat.st_mode))
-            return stopForDeviceFailure("DEVICE DISCONNECTED — the storage block node disappeared during imaging.");
         const auto now=std::chrono::steady_clock::now();
         if(!expectedUsbId.empty() && now>=nextIdentityProbe) {
-            try {
-                auto currentDevices=devices();
-                const auto& current=find_device(currentDevices,sourcePath);
-                const auto& physical=testVirtualSource ? current : physical_device(current,currentDevices);
-                const auto currentId=usb_hardware_identity(physical,testVirtualSource).value();
-                if(currentId.empty())
-                    return stopForDeviceFailure("DEVICE IDENTITY UNVERIFIED — USB Hardware ID became unavailable during imaging.");
-                if(currentId!=expectedUsbId)
-                    return stopForDeviceFailure("DEVICE IDENTITY CHANGED — expected USB Hardware ID "+expectedUsbId+", detected "+currentId+".");
-            } catch(const std::exception&) {
-                return stopForDeviceFailure("DEVICE IDENTITY UNVERIFIED — the source disappeared from the current device inventory during imaging.");
+            std::string currentId;
+            if(testVirtualSource) {
+                const char* injected=getenv("TECHBRUTE_TEST_USB_HARDWARE_ID");
+                if(injected) currentId=injected;
+            } else if(!usbPortPath.empty()) {
+                const auto vid=read_sysfs_value(fs::path(usbPortPath)/"idVendor");
+                const auto pid=read_sysfs_value(fs::path(usbPortPath)/"idProduct");
+                if(!vid.empty() && !pid.empty()) currentId=vid+":"+pid;
             }
+            if(currentId.empty())
+                return stopForDeviceFailure("DEVICE IDENTITY UNVERIFIED — the original USB device is no longer verifiable at its recorded sysfs path.");
+            if(currentId!=expectedUsbId)
+                return stopForDeviceFailure("DEVICE IDENTITY CHANGED — expected USB Hardware ID "+expectedUsbId+", detected "+currentId+".");
             nextIdentityProbe=now+std::chrono::seconds(5);
+        }
+        struct stat sourceStat{};
+        if(stat(sourcePath.c_str(),&sourceStat)!=0 || !S_ISBLK(sourceStat.st_mode)) {
+            if(!usbPortPath.empty() && fs::exists(usbPortPath)) {
+                const auto vid=read_sysfs_value(fs::path(usbPortPath)/"idVendor");
+                const auto pid=read_sysfs_value(fs::path(usbPortPath)/"idProduct");
+                if(!vid.empty() && !pid.empty() && vid+":"+pid==expectedUsbId)
+                    return stopForDeviceFailure("DEVICE DETECTED — STORAGE UNAVAILABLE. The original USB device remains enumerated, but its block node disappeared.");
+            }
+            return stopForDeviceFailure("DEVICE DISCONNECTED — the USB/storage block node disappeared during imaging.");
         }
         if(canProbe && now>=nextBlockProbe) {
             // Bounded read-only capacity ioctl: no extra media-sector reads.
