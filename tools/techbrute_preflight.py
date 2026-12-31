@@ -52,9 +52,9 @@ def flatten(nodes: list[dict[str, Any]], parent: str | None = None):
 def resolve_device(value: str, devices: list[dict[str, Any]]) -> dict[str, Any]:
     requested = Path(value)
     try:
-        resolved = str(requested.resolve(strict=True))
+        resolved = str(requested.resolve())
     except OSError as exc:
-        raise DeviceError(f"device path does not exist: {value}") from exc
+        raise DeviceError(f"cannot resolve device path: {value}") from exc
     matches = [
         d for d in flatten(devices)
         if d.get("path") == resolved or d.get("kname") == requested.name
