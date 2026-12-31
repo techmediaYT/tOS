@@ -27,7 +27,12 @@ jobs:
         run: cmake -S tools/techbrute -B build/techbrute -DCMAKE_BUILD_TYPE=Release
 
       - name: Build techBrute and techPowerDetector
-        run: cmake --build build/techbrute --parallel 2
+        run: |
+          cmake --build build/techbrute --parallel 2
+          # Build PD explicitly as a separate target too, so a missing or
+          # accidentally excluded detector target cannot pass unnoticed.
+          cmake --build build/techbrute --target techpowerdetector --parallel 2
+          test -x build/techbrute/techpowerdetector
 
       - name: Smoke-test techPowerDetector fail-closed configuration
         run: |
