@@ -14,6 +14,7 @@ install(TARGETS techbrute RUNTIME DESTINATION bin)
 add_executable(techpowerdetector techpowerdetector.cpp)
 target_compile_options(techpowerdetector PRIVATE -Wall -Wextra -Wpedantic)
 install(TARGETS techpowerdetector RUNTIME DESTINATION bin)
+install(PROGRAMS techpowerdetector_discover.py DESTINATION bin RENAME techpowerdetector-discover)
 
 # systemd ExecStopPost notifier: reports normal exits, signals and OOM kills.
 add_executable(techpowerdetector-exit-notify techpowerdetector_exit_notify.cpp)
