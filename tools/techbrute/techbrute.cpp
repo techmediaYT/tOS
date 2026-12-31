@@ -380,18 +380,7 @@ static int deep_rescue(const std::string& image,const std::string& destination) 
     if(fs::directory_iterator(dest)!=fs::directory_iterator())
         throw std::runtime_error("REFUSED: recovery destination must be empty; existing files will not be overwritten");
     auto inventory=devices();
-    auto imageDevPath=findmnt_source(fs::path(image));
-    auto dstDev=findmnt_source(dest);
-    const auto& imageDev=find_device(inventory,imageDevPath);
-    const auto& d=find_device(inventory,dstDev);
-    if(root_disk(imageDev,inventory)==root_disk(d,inventory))
-        throw std::runtime_error("REFUSED: carving destination is on the same physical disk as the source image");
-    auto destHealth=smart_health(physical_device(d,inventory).path);
-    if(destHealth && !*destHealth) {
-        std::cerr<<"This drive has signs of critical damage. We recommend to not save the recovered data to this drive.\\n";
-        throw std::runtime_error("destination SMART health check failed");
-    }
-    if(!destHealth) std::cerr<<"WARNING: destination SMART health is unknown.\\n";
+    verify_destination_not_original_source(image,dest,inventory);
     std::cout<<"PhotoRec will scan the image read-only and write carved files into: "<<dest<<"\\n";
     std::cout<<"Carved files may have generic names and may lack original paths or metadata.\\n";
     std::cout<<"Type CARVE to start: "; std::string answer; std::cin>>answer;
@@ -437,18 +426,7 @@ static int structure_rescue(const std::string& image,const std::string& destinat
     if(offset && (offset->empty() || !std::all_of(offset->begin(),offset->end(),[](unsigned char x){return std::isdigit(x); })))
         throw std::runtime_error("partition offset must be a non-negative sector number");
     auto inventory=devices();
-    auto imageDevPath=findmnt_source(fs::path(image));
-    auto dstDevPath=findmnt_source(dest);
-    const auto& imageDev=find_device(inventory,imageDevPath);
-    const auto& dstDev=find_device(inventory,dstDevPath);
-    if(root_disk(imageDev,inventory)==root_disk(dstDev,inventory))
-        throw std::runtime_error("REFUSED: recovery destination is on the same physical disk as the source image");
-    auto destHealth=smart_health(physical_device(dstDev,inventory).path);
-    if(destHealth && !*destHealth) {
-        std::cerr<<"This drive has signs of critical damage. We recommend to not save the recovered data to this drive.\n";
-        throw std::runtime_error("destination SMART health check failed");
-    }
-    if(!destHealth) std::cerr<<"WARNING: destination SMART health is unknown.\n";
+    verify_destination_not_original_source(image,dest,inventory);
     std::vector<std::string> args={"tsk_recover"};
     if(mode=="allocated") args.push_back("-a");
     else if(mode=="all") args.push_back("-e");
