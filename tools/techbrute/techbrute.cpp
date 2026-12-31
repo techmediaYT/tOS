@@ -324,7 +324,12 @@ static int structure_rescue(const std::string& image,const std::string& destinat
 static void usage() {
     std::cout<<"techBrute — storage diagnostics and data recovery\n\n"
       <<"Usage:\n  techbrute inventory\n  techbrute health /dev/sdX\n"
-      <<"  techbrute rescue-image /dev/sdX /path/on/other-drive/disk.img\n\n"
+      <<"  techbrute rescue-image /dev/sdX /path/on/other-drive/disk.img\n"
+      <<"  techbrute filesystem-info /path/disk.img [partition-start-sector]\n"
+      <<"  sudo techbrute structure-rescue /path/disk.img /mnt/healthy/recovered [deleted|allocated|all] [partition-start-sector]\n"
+      <<"  sudo techbrute deep-rescue /path/disk.img /mnt/healthy/empty-carve-dir\n\n"
+      <<"filesystem-info and structure-rescue use The Sleuth Kit for partition and filesystem metadata.\n"
+      <<"deep-rescue uses PhotoRec signature carving when filesystem metadata is damaged.\n"
       <<"rescue-image uses GNU ddrescue with a persistent .map file. It refuses\n"
       <<"same-physical-disk destinations and existing output files. No filesystem\n"
       <<"repair, formatting, or source writes are performed.\n";
@@ -342,5 +347,5 @@ int main(int argc,char** argv) {
         if(cmd=="structure-rescue" && argc>=4 && argc<=6) return structure_rescue(argv[2],argv[3],argc>=5?argv[4]:"deleted",argc==6?std::optional<std::string>(argv[5]):std::nullopt);
         if(cmd=="deep-rescue" && argc==4) return deep_rescue(argv[2],argv[3]);
         usage(); return 2;
-    } catch(const std::exception& e) { std::cerr<<"techBrute: "<<e.what()<<"\\n"; return 2; }
+    } catch(const std::exception& e) { std::cerr<<"techBrute: "<<e.what()<<"\n"; return 2; }
 }
