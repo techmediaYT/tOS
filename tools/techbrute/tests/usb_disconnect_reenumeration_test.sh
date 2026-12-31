@@ -119,7 +119,7 @@ cat >"$fakebin/ddrescue" <<'FAKE'
 #!/usr/bin/env bash
 set -e
 for arg in "$@"; do mapfile_path="$arg"; done
-touch "$mapfile_path"
+printf '# simulated ddrescue mapfile\n' >"$mapfile_path"
 touch "$FAKE_DDRESCUE_STARTED"
 exec sleep 30
 FAKE
