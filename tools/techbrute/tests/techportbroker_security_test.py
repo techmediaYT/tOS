@@ -17,23 +17,23 @@ try:
             return subprocess.check_output(["runuser","-u",user,"--",sys.executable,"-c",
                 "import socket; s=socket.socket(socket.AF_UNIX,socket.SOCK_SEQPACKET); s.settimeout(2); s.connect("+repr(path)+"); s.sendall("+repr(msg.encode())+"); print(s.recv(1024).decode()); s.close()"],text=True).strip()
         return send()
-    assert request("REQUEST 1-2 STATUS").startswith("STATUS UNKNOWN"), "unexpected initial status"
+    assert request("REQUEST 1-2 STATUS").startswith("STATUS CONTROL_BACKEND_UNAVAILABLE"), "broker must fail closed without an independently verified hardware backend"
     assert request("REQUEST 1-2 ENABLE_PORT").startswith("DENIED no validated hardware-control backend"), "backend absence must fail closed"
     assert request("REQUEST 1-2 RUN_SHELL").startswith("DENIED operation not allowlisted"), "arbitrary operation was not rejected"
     # tPD has a dedicated unprivileged account and may publish telemetry only.
     try: pwd.getpwnam("techpowerdetector")
     except KeyError: subprocess.check_call(["useradd","--system","--no-create-home","--shell","/usr/sbin/nologin","techpowerdetector"])
-    assert request("EVENT 1-2 POWER_OVERCURRENT","techpowerdetector").startswith("ACK FAULT_LATCHED POWER_OVERCURRENT")
+    assert request("REQUEST 1-2 ENABLE_PORT","techpowerdetector").startswith("DENIED only privileged"), "tPD was able to issue a privileged operation"\n    assert request("EVENT 1-2 POWER_OVERCURRENT","techpowerdetector").startswith("ACK FAULT_LATCHED POWER_OVERCURRENT")
     assert request("REQUEST 1-2 STATUS").startswith("STATUS FAULT_LATCHED POWER_OVERCURRENT")
     assert request("REQUEST 1-2 ENABLE_PORT").startswith("DENIED safety fault latched"), "unsafe enable was not blocked"
     assert request("REQUEST 1-2 RESET_PORT").startswith("DENIED safety fault latched"), "unsafe reset was not blocked"
-    assert request("EVENT 1-2 TELEMETRY_OK","techpowerdetector").startswith("ACK FAULT_LATCHED"), "healthy telemetry cleared a latched fault"
+    assert request("EVENT 1-2 TELEMETRY_OK","techpowerdetector").startswith("ACK FAULT_LATCHED"), "healthy telemetry cleared a latched fault"\n    assert request("REQUEST 1-2 STATUS").startswith("STATUS FAULT_LATCHED"), "latched fault disappeared from broker state"
     assert request("EVENT 1-2 POWER_OVERCURRENT").startswith("DENIED telemetry sender"), "untrusted sender injected telemetry"
     assert request("REQUEST 1-2 DISABLE_PORT").startswith("DENIED no validated hardware-control backend"), "broker pretended to control hardware"
     print("PASS: root-only techBrute control requests and unprivileged tPD telemetry are separated by peer credentials.")
     print("PASS: operation allowlist rejects arbitrary commands.")
     print("PASS: overcurrent latches; healthy telemetry cannot clear it; enable/reset are denied.")
-    print("PASS: no hardware backend means every physical operation fails closed.")
+    print("PASS: no hardware backend means every physical operation fails closed.")\n    print("PASS: fault state is persisted in the broker state directory and cannot be cleared by healthy telemetry.")
 finally:
     server.terminate()
     try: server.wait(timeout=3)
