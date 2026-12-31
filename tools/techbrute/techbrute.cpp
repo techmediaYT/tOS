@@ -190,7 +190,8 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
     };
     const bool canProbe=exists_cmd("timeout") && exists_cmd("blockdev");
     if(!canProbe) std::cerr<<"WARNING: timeout/coreutils or blockdev/util-linux is missing; active imaging can detect block-node disappearance but cannot perform bounded communication probes.\\n";
-    auto nextProbe=std::chrono::steady_clock::now();
+    auto nextBlockProbe=std::chrono::steady_clock::now();
+    auto nextIdentityProbe=nextBlockProbe;
     for(;;) {
         pid_t done=waitpid(pid,&status,WNOHANG);
         if(done==pid) return WIFEXITED(status)?WEXITSTATUS(status):128;
@@ -199,7 +200,7 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
         if(stat(sourcePath.c_str(),&sourceStat)!=0 || !S_ISBLK(sourceStat.st_mode))
             return stopForDeviceFailure("DEVICE DISCONNECTED — the storage block node disappeared during imaging.");
         const auto now=std::chrono::steady_clock::now();
-        if(!expectedUsbId.empty() && now>=nextProbe) {
+        if(!expectedUsbId.empty() && now>=nextIdentityProbe) {
             try {
                 auto currentDevices=devices();
                 const auto& current=find_device(currentDevices,sourcePath);
@@ -212,13 +213,14 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
             } catch(const std::exception&) {
                 return stopForDeviceFailure("DEVICE IDENTITY UNVERIFIED — the source disappeared from the current device inventory during imaging.");
             }
+            nextIdentityProbe=now+std::chrono::seconds(5);
         }
-        if(canProbe && now>=nextProbe) {
+        if(canProbe && now>=nextBlockProbe) {
             // Bounded read-only capacity ioctl: no extra media-sector reads.
             int probeStatus=command({"timeout","3s","blockdev","--getsize64",sourcePath});
             if(probeStatus!=0)
                 return stopForDeviceFailure("DEVICE NOT RESPONDING — the block node exists, but a bounded storage-control request failed or timed out.");
-            nextProbe=now+std::chrono::seconds(5);
+            nextBlockProbe=now+std::chrono::seconds(5);
         }
         usleep(100000);
     }
