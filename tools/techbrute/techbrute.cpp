@@ -15,6 +15,8 @@
 #include <map>
 #include <optional>
 #include <poll.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <regex>
 #include <sstream>
 #include <stdexcept>
@@ -196,6 +198,38 @@ static fs::path usb_sysfs_device_path(const Device& device) {
         if(!read_sysfs_value(current/"idVendor").empty() && !read_sysfs_value(current/"idProduct").empty()) return current;
     return {};
 }
+static std::string json_string_field(const std::string& json,const std::string& key) {
+    const std::regex field("\""+key+"\"\\s*:\\s*\"([^\"]*)\"");
+    std::smatch match;
+    return std::regex_search(json,match,field) ? match[1].str() : std::string{};
+}
+static std::string power_event_failure(const std::string& json,const std::string& expectedPort) {
+    const auto event=json_string_field(json,"event");
+    const auto port=json_string_field(json,"port");
+    const auto device=json_string_field(json,"device");
+    if(event.empty() || (port.empty() && device.empty())) return {};
+    if(!expectedPort.empty() && port!=expectedPort && device!=expectedPort) return {};
+    const auto target=port.empty()?device:port;
+    if(event=="POWER_OVERCURRENT" || event=="POWER_SHORT_CIRCUIT")
+        return "ELECTRICAL FAULT — techPowerDetector reported "+event+" on "+target+". Recovery stopped; keep the port disabled until techPowerDetector confirms a safe state.";
+    if(event=="POWER_UNDERVOLTAGE" || event=="POWER_BROWNOUT" || event=="POWER_SURGE" || event=="POWER_LIMIT_EXCEEDED")
+        return "USB POWER INTEGRITY FAULT — techPowerDetector reported "+event+" on "+target+". Recovery stopped and the session was preserved.";
+    if(event=="SENSOR_FAULT" || event=="TELEMETRY_LOST")
+        return "POWER TELEMETRY UNAVAILABLE — techPowerDetector reported "+event+". Recovery stopped because electrical safety cannot be verified.";
+    return {};
+}
+static int open_power_event_socket() {
+    const std::string path="/run/techbrute/techpowerdetector.sock";
+    int fd=socket(AF_UNIX,SOCK_DGRAM|SOCK_NONBLOCK|SOCK_CLOEXEC,0);
+    if(fd<0) return -1;
+    sockaddr_un address{}; address.sun_family=AF_UNIX;
+    if(path.size()>=sizeof(address.sun_path)) { close(fd); errno=ENAMETOOLONG; return -1; }
+    std::strncpy(address.sun_path,path.c_str(),sizeof(address.sun_path)-1);
+    unlink(path.c_str());
+    if(bind(fd,reinterpret_cast<sockaddr*>(&address),sizeof(address))!=0) { close(fd); return -1; }
+    chmod(path.c_str(),0660);
+    return fd;
+}
 static int command_monitored(const std::vector<std::string>& args,const std::string& sourcePath,const std::string& expectedUsbId,const std::string& usbPortPath,bool testVirtualSource) {
     pid_t pid=fork();
     if(pid<0) return 127;
@@ -211,12 +245,14 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
     int status=0;
     const int kmsgFd=open("/dev/kmsg",O_RDONLY|O_NONBLOCK|O_CLOEXEC);
     if(kmsgFd>=0) (void)lseek(kmsgFd,0,SEEK_END);
-    if(kmsgFd<0 && !testVirtualSource) std::cerr<<"WARNING: kernel event monitor unavailable; /dev/kmsg could not be opened. USB transport/controller events may not be observed. Electrical monitoring belongs to techPowerDetector.\n";
+    const int powerFd=open_power_event_socket();
+    if(powerFd<0 && !testVirtualSource) std::cerr<<"WARNING: techPowerDetector event socket unavailable; electrical telemetry is not being received.\n";
     const std::string usbPortToken=fs::path(usbPortPath).filename().string();
     bool testEventConsumed=false;
     auto stopForDeviceFailure=[&](const std::string& reason) {
         std::cerr<<"CRITICAL: "<<reason<<" Stopping ddrescue and preserving the image, mapfile and identity record.\n";
         if(kmsgFd>=0) close(kmsgFd);
+        if(powerFd>=0) { close(powerFd); unlink("/run/techbrute/techpowerdetector.sock"); }
         kill(-pid,SIGTERM);
         for(int i=0;i<20;++i) {
             if(waitpid(pid,&status,WNOHANG)==pid) return 125;
@@ -232,8 +268,28 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
     auto nextIdentityProbe=nextBlockProbe;
     for(;;) {
         pid_t done=waitpid(pid,&status,WNOHANG);
-        if(done==pid) { if(kmsgFd>=0) close(kmsgFd); return WIFEXITED(status)?WEXITSTATUS(status):128; }
-        if(done<0 && errno!=EINTR) { if(kmsgFd>=0) close(kmsgFd); return 128; }
+        if(done==pid) { if(kmsgFd>=0) close(kmsgFd); if(powerFd>=0) { close(powerFd); unlink("/run/techbrute/techpowerdetector.sock"); } return WIFEXITED(status)?WEXITSTATUS(status):128; }
+        if(done<0 && errno!=EINTR) { if(kmsgFd>=0) close(kmsgFd); if(powerFd>=0) { close(powerFd); unlink("/run/techbrute/techpowerdetector.sock"); } return 128; }
+        if(powerFd>=0) {
+            pollfd pfd{powerFd,POLLIN,0};
+            if(poll(&pfd,1,0)>0 && (pfd.revents&POLLIN)) {
+                char payload[4096];
+                const ssize_t count=recv(powerFd,payload,sizeof(payload)-1,0);
+                if(count>0) {
+                    payload[count]='\0';
+                    const auto failure=power_event_failure(payload,usbPortToken);
+                    if(!failure.empty()) return stopForDeviceFailure(failure);
+                }
+            }
+        }
+        if(testVirtualSource && !testEventConsumed) {
+            const char* event=getenv("TECHBRUTE_TEST_POWER_EVENT");
+            if(event) {
+                testEventConsumed=true;
+                const auto failure=power_event_failure(event,usbPortToken);
+                if(!failure.empty()) return stopForDeviceFailure(failure);
+            }
+        }
         if(testVirtualSource && !testEventConsumed) {
             const char* event=getenv("TECHBRUTE_TEST_KERNEL_EVENT");
             if(event) {
