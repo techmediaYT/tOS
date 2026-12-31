@@ -203,7 +203,8 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
     int status=0;
     const int kmsgFd=open("/dev/kmsg",O_RDONLY|O_NONBLOCK|O_CLOEXEC);
     if(kmsgFd>=0) (void)lseek(kmsgFd,0,SEEK_END);
-    if(kmsgFd<0 && !testVirtualSource) std::cerr<<"WARNING: kernel event monitor unavailable; /dev/kmsg could not be opened. USB overcurrent/controller events may not be observed.\\n";
+    if(kmsgFd<0 && !testVirtualSource) std::cerr<<"WARNING: kernel event monitor unavailable; /dev/kmsg could not be opened. USB overcurrent/controller events may not be observed.\n";
+    const std::string usbPortToken=fs::path(usbPortPath).filename().string();
     bool testEventConsumed=false;
     auto stopForDeviceFailure=[&](const std::string& reason) {
         std::cerr<<"CRITICAL: "<<reason<<" Stopping ddrescue and preserving the image, mapfile and identity record.\n";
@@ -218,7 +219,7 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
         return 125;
     };
     const bool canProbe=exists_cmd("timeout") && exists_cmd("blockdev");
-    if(!canProbe) std::cerr<<"WARNING: timeout/coreutils or blockdev/util-linux is missing; active imaging can detect block-node disappearance but cannot perform bounded communication probes.\\n";
+    if(!canProbe) std::cerr<<"WARNING: timeout/coreutils or blockdev/util-linux is missing; active imaging can detect block-node disappearance but cannot perform bounded communication probes.\n";
     auto nextBlockProbe=std::chrono::steady_clock::now();
     auto nextIdentityProbe=nextBlockProbe;
     for(;;) {
@@ -243,7 +244,7 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
                     buffer[count]='\0';
                     std::string event(buffer);
                     const bool controllerWide=event.find("xhci")!=std::string::npos;
-                    const bool sourceRelated=(!usbPortPath.empty() && event.find(usbPortPath)!=std::string::npos);
+                    const bool sourceRelated=(!usbPortToken.empty() && event.find(usbPortToken)!=std::string::npos);
                     if(controllerWide || sourceRelated) {
                         const auto failure=classify_kernel_failure(event);
                         if(!failure.empty()) return stopForDeviceFailure(failure);
@@ -263,7 +264,7 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
                 if(!vid.empty() && !pid.empty()) currentId=vid+":"+pid;
             }
             if(currentId.empty())
-                return stopForDeviceFailure("DEVICE IDENTITY UNVERIFIED — the original USB device is no longer verifiable at its recorded sysfs path.");
+                return stopForDeviceFailure("DEVICE MAY HAVE FAILED / IDENTITY UNVERIFIED — the original USB device disappeared from its recorded sysfs path. This is not proof of electrical damage.");
             if(currentId!=expectedUsbId)
                 return stopForDeviceFailure("DEVICE IDENTITY CHANGED — expected USB Hardware ID "+expectedUsbId+", detected "+currentId+".");
             nextIdentityProbe=now+std::chrono::seconds(5);
