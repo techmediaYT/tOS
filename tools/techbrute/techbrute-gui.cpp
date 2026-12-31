@@ -319,7 +319,11 @@ private:
         connect(active_, &QProcess::readyRead, this, [this] {
             const QString out = QString::fromLocal8Bit(active_->readAll());
             append(out);
-            if (out.contains("DEVICE DISCONNECTED") || out.contains("STORAGE UNAVAILABLE") ||
+            if (out.contains("ELECTRICAL FAULT") || out.contains("USB POWER INTEGRITY FAULT") ||
+                out.contains("POWER TELEMETRY UNAVAILABLE")) {
+                status_->setText("●  Electrical safety fault — techPowerDetector");
+                status_->setStyleSheet("color:#ffaaaa;font-weight:650;padding:9px 13px;background:rgba(220,65,65,35);border-radius:12px;");
+            } else if (out.contains("DEVICE DISCONNECTED") || out.contains("STORAGE UNAVAILABLE") ||
                 out.contains("DEVICE IDENTITY CHANGED") || out.contains("DEVICE IDENTITY UNVERIFIED")) {
                 status_->setText("●  Device failure / identity warning");
                 status_->setStyleSheet("color:#ffaaaa;font-weight:650;padding:9px 13px;background:rgba(220,65,65,35);border-radius:12px;");
