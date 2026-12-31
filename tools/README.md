@@ -61,7 +61,7 @@ Run a standalone diagnostic report with `techbrute report /dev/sdX [report.txt]`
 
 ### techPowerDetector electrical telemetry
 
-Electrical sensing is owned by the separate **techPowerDetector** service. It monitors outgoing power and incoming electrical conditions and sends port-scoped JSON datagrams to `/run/techbrute/techpowerdetector.sock`. techBrute consumes those events and stops imaging while preserving the mapfile/session for overcurrent, short circuit, undervoltage, brownout, surge, power-limit, sensor-fault, or telemetry-loss conditions. Physical-device imaging fails closed if it cannot acquire the receiver socket. techBrute does not infer electrical faults from generic kernel messages and does not reset or power-cycle USB ports.
+Electrical sensing is owned by the separate **techPowerDetector** service. It monitors outgoing power and incoming electrical conditions and sends port-scoped JSON datagrams to `/run/techbrute/techpowerdetector.sock`. techBrute consumes those events and stops imaging while preserving the mapfile/session for overcurrent, short circuit, undervoltage, brownout, surge, power-limit, sensor-fault, or telemetry-loss conditions. Physical-device imaging fails closed unless the detector sends MONITOR_READY for the selected port and continues TELEMETRY_OK heartbeats every five seconds. techBrute does not infer electrical faults from generic kernel messages and does not reset or power-cycle USB ports.
 
 See [TECHPOWERDETECTOR_PROTOCOL.md](techbrute/TECHPOWERDETECTOR_PROTOCOL.md) for the sender contract. This is the techBrute receiver only; detector-side sensors, calibration, sender daemon and real hardware validation must be delivered separately before claiming end-to-end electrical protection.
 
