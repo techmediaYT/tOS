@@ -13,15 +13,31 @@ install(TARGETS techbrute RUNTIME DESTINATION bin)
 # available. The CLI remains independently buildable on minimal recovery media.
 find_package(Qt6 COMPONENTS Widgets QUIET)
 if(Qt6Widgets_FOUND)
-    add_executable(techbrute-gui techbrute-gui.cpp)
+    add_executable(techbrute-gui
+        techbrute-gui.cpp
+        TechBruteBlur.h
+    )
     set_target_properties(techbrute-gui PROPERTIES AUTOMOC ON)
     target_link_libraries(techbrute-gui PRIVATE Qt6::Widgets)
+
     # Enable compositor-owned techBlur on Wayland when the Qt Wayland client
     # and private QPA development interfaces are installed. Other platforms
     # retain window opacity and rounded corners without pretending to blur.
     find_package(Qt6 COMPONENTS WaylandClient WaylandClientPrivate QUIET)
     find_package(Qt6 COMPONENTS GuiPrivate QUIET)
-    if(TARGET Qt6::WaylandClient AND TARGET Qt6::WaylandClientPrivate AND TARGET Qt6::GuiPrivate AND COMMAND qt_generate_wayland_protocol_client_sources)
+    find_program(WAYLAND_SCANNER_EXECUTABLE wayland-scanner)
+    if(TARGET Qt6::WaylandClient AND TARGET Qt6::WaylandClientPrivate AND
+       TARGET Qt6::GuiPrivate AND WAYLAND_SCANNER_EXECUTABLE)
+        set(TECHBLUR_PROTOCOL_C ${CMAKE_CURRENT_BINARY_DIR}/tech-blur-v1-protocol.c)
+        add_custom_command(
+            OUTPUT ${TECHBLUR_PROTOCOL_C}
+            COMMAND ${WAYLAND_SCANNER_EXECUTABLE} private-code
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tech-blur-v1.xml
+                    ${TECHBLUR_PROTOCOL_C}
+            DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tech-blur-v1.xml
+            VERBATIM
+        )
+        target_sources(techbrute-gui PRIVATE ${TECHBLUR_PROTOCOL_C})
         qt_generate_wayland_protocol_client_sources(techbrute-gui FILES
             ${CMAKE_CURRENT_SOURCE_DIR}/tech-blur-v1.xml
         )
@@ -29,7 +45,7 @@ if(Qt6Widgets_FOUND)
         target_compile_definitions(techbrute-gui PRIVATE TECHBRUTE_HAS_TECHBLUR=1)
         message(STATUS "techBrute GUI techBlur integration enabled")
     else()
-        message(STATUS "Qt Wayland client development files unavailable; techBlur integration disabled")
+        message(STATUS "Qt Wayland client development files or wayland-scanner unavailable; techBlur integration disabled")
     endif()
     target_compile_options(techbrute-gui PRIVATE -Wall -Wextra -Wpedantic)
     install(TARGETS techbrute-gui RUNTIME DESTINATION bin)
