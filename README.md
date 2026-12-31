@@ -13,6 +13,8 @@ Dependencies on Debian/Ubuntu:
 
 ```sh
 sudo apt install build-essential cmake qt6-base-dev util-linux smartmontools gddrescue testdisk sleuthkit
+# Optional: native Wayland techBlur integration and Qt private platform interface
+sudo apt install qt6-wayland-dev qt6-base-private-dev
 cmake -S tools/techbrute -B build/techbrute -DCMAKE_BUILD_TYPE=Release
 cmake --build build/techbrute --parallel
 sudo cmake --install build/techbrute
@@ -59,6 +61,6 @@ GitHub Actions builds the techBrute CLI and Qt 6 GUI with CMake, checks the CLI 
 
 ## Implementation status
 
-techBrute now has a native recovery pipeline covering raw acquisition, filesystem metadata inspection, structure-aware extraction, and signature carving. The graphical workspace currently covers device inventory, diagnostics, and the initial disk-imaging workflow; advanced recovery browsing, live USB event monitoring, and the independent tRE recovery compositor remain future implementation work. It is not a full forensic suite: no custom filesystem reconstruction engine, guaranteed recovery of overwritten data, filesystem repair, partition-table rewriting, hardware-level firmware recovery, or end-to-end bootable tRE/tOSERK image is delivered. Production signing keys, encrypted /base, and the tUH service are separate tOS architecture work.
+techBrute now has a native recovery pipeline covering raw acquisition, filesystem metadata inspection, structure-aware extraction, and signature carving. The graphical workspace applies 70% window opacity and rounded corners. On Wayland builds with Qt Wayland client/private development files, it requests compositor-owned techBlur for the rounded window surface; if the compositor does not advertise techBlur, no fake blur is substituted. The workspace currently covers device inventory, diagnostics, and the initial disk-imaging workflow; advanced recovery browsing, live USB event monitoring, and the independent tRE recovery compositor remain future implementation work. It is not a full forensic suite: no custom filesystem reconstruction engine, guaranteed recovery of overwritten data, filesystem repair, partition-table rewriting, hardware-level firmware recovery, or end-to-end bootable tRE/tOSERK image is delivered. Production signing keys, encrypted /base, and the tUH service are separate tOS architecture work.
 
 For more information, visit https://t-os.onepage.me.
