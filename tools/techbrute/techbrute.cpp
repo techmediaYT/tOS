@@ -14,6 +14,7 @@
 #include <string>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/sysmacros.h>
 #include <sys/wait.h>
 #include <sys/ioctl.h>
 #include <fcntl.h>
@@ -201,6 +202,7 @@ int main(int argc,char** argv) {
     try {
         if(argc<2) { usage(); return 0; }
         std::string cmd=argv[1];
+        if(cmd=="--help" || cmd=="-h" || cmd=="help") { usage(); return 0; }
         if(cmd=="inventory") return inventory();
         if(cmd=="health" && argc==3) return health(argv[2]);
         if(cmd=="rescue-image" && argc==4) return rescue(argv[2],argv[3]);
