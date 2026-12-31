@@ -25,7 +25,7 @@ sudo techBrute recover /dev/sda
 sudo techBrute -g
 ```
 
-With no arguments, techBrute enumerates physical disks, presents detected model/capacity/transport information, lets the user choose a source, and offers a scan or recovery workflow. `recover` prepares the dated session and selects its Images output automatically. `scan` writes diagnostics to the terminal. `-g` launches the native Qt 6 graphical workspace when `techbrute-gui` is installed. The GUI reads inventory and runs diagnostics/recovery through the same `techbrute` executable, preserving the CLI engine's source/destination validation and confirmation flow. Build `techbrute-gui` with Qt 6 Widgets development files (`qt6-base-dev`). The GUI currently provides the overview, device inventory, diagnostic output, and initial disk-imaging workflow; advanced recovery browsing, live USB event monitoring, and the independent tRE recovery compositor are not yet implemented.
+With no arguments, techBrute enumerates physical disks, presents detected model/capacity/transport information, lets the user choose a source, and offers a scan or recovery workflow. `recover` prepares the dated session and selects its Images output automatically. `scan` writes diagnostics to the terminal. `-g` launches the native Qt 6 graphical workspace when `techbrute-gui` is installed. The GUI reads inventory and runs diagnostics/recovery through the same `techbrute` executable, preserving the CLI engine's source/destination validation and confirmation flow. Build `techbrute-gui` with Qt 6 Widgets development files (`qt6-base-dev`). The GUI currently provides the overview, device inventory, diagnostic output, destination selection, and initial disk-imaging workflow. It is not yet a full recovery browser and does not implement live USB event monitoring or the independent tRE recovery compositor.
 
 Advanced/manual commands remain available:
 
@@ -35,6 +35,8 @@ techbrute health /dev/sdX
 techbrute report /dev/sdX /mnt/recovery/device-report.txt
 sudo techbrute prepare-session /dev/sdX /recovery
 sudo techbrute rescue-image /dev/sdX /mnt/recovery/disk.img
+sudo techbrute resume /dev/sdX /mnt/recovery/disk.img
+techbrute status /mnt/recovery/disk.img
 techbrute inspect-image /mnt/recovery/disk.img
 sudo techbrute filesystem-info /mnt/recovery/disk.img [PARTITION_START_SECTOR]
 sudo techbrute structure-rescue /mnt/recovery/disk.img /mnt/healthy-empty-drive/recovered deleted PARTITION_START_SECTOR
