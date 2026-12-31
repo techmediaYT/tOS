@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-SCRIPT = Path(__file__).with_name("techpowerdetector_discover.py")
+SCRIPT = Path(__file__).resolve().parents[1] / "techpowerdetector_discover.py"
 spec = importlib.util.spec_from_file_location("tpd_discover", SCRIPT)
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
