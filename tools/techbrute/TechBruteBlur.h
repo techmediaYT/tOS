@@ -9,7 +9,7 @@
 #include <qpa/qplatformnativeinterface.h>
 #include <QtWaylandClient/QWaylandClientExtension>
 #include "qwayland-tech-blur-v1.h"
-#include "qwayland-wayland.h"
+#include <QtWaylandClient/private/qwayland-wayland.h>
 
 class TechBruteBlurManager final : public QWaylandClientExtensionTemplate<TechBruteBlurManager>,
                                    public QtWayland::tech_blur_manager_v1 {
