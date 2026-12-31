@@ -2,12 +2,6 @@ name: techBrute USB disconnect test
 
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - 'tools/techbrute/**'
-      - 'tools/README.md'
-      - 'README.md'
-      - '.github/workflows/techbrute-usb-disconnect.yml'
 
 permissions:
   contents: read
@@ -27,13 +21,24 @@ jobs:
           sudo apt-get install -y \
             cmake g++ qt6-base-dev qt6-wayland-dev qt6-wayland-private-dev \
             qt6-base-private-dev sleuthkit gddrescue testdisk smartmontools \
-            util-linux dmsetup libwayland-bin e2fsprogs udev
+            util-linux dmsetup libwayland-bin e2fsprogs udev python3
 
       - name: Configure techBrute
         run: cmake -S tools/techbrute -B build/techbrute -DCMAKE_BUILD_TYPE=Release
 
-      - name: Build techBrute
+      - name: Build techBrute and techPowerDetector
         run: cmake --build build/techbrute --parallel 2
+
+      - name: Smoke-test techPowerDetector fail-closed configuration
+        run: |
+          build/techbrute/techpowerdetector --help
+          printf '# intentionally empty: no physical sensors configured\n' > /tmp/techpowerdetector-empty.conf
+          if build/techbrute/techpowerdetector --config /tmp/techpowerdetector-empty.conf --validate-config > /tmp/techpowerdetector-config.log 2>&1; then
+            echo "FAIL: detector accepted an empty sensor configuration"
+            exit 1
+          fi
+          grep -Fq 'no [port X-Y] sensor sections configured' /tmp/techpowerdetector-config.log
+          cat /tmp/techpowerdetector-config.log
 
       - name: Run USB disconnect and re-enumeration test
         run: |

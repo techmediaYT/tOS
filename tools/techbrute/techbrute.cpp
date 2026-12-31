@@ -9,12 +9,14 @@
 #include <ctime>
 #include <csignal>
 #include <chrono>
-#include <thread>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <map>
 #include <optional>
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <regex>
 #include <sstream>
 #include <stdexcept>
@@ -35,6 +37,10 @@ struct Device {
     std::string name, path, type, pkname, model, vendor, serial, wwn;
     std::string tran, fstype, uuid, mounts, size, ro, rm, majmin;
 };
+
+// Forward declarations for diagnostics used by the recovery and monitoring paths.
+static bool exists_cmd(const char* name);
+static std::optional<bool> smart_health(const std::string& dev);
 
 static std::string trim(std::string s) {
     auto a=s.find_first_not_of(" \t\r\n");
@@ -156,14 +162,147 @@ static const Device& physical_device(const Device& d,const std::vector<Device>& 
 static std::string root_disk(const Device& d,const std::vector<Device>& ds) {
     return physical_device(d,ds).majmin;
 }
+static int command_to_file(const std::vector<std::string>& args,const fs::path& logPath) {
+    pid_t pid=fork(); if(pid<0) return 127;
+    if(pid==0) {
+        int fd=open(logPath.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0600);
+        if(fd<0) _exit(126);
+        dup2(fd,STDOUT_FILENO); dup2(fd,STDERR_FILENO); close(fd);
+        std::vector<char*> av; for(const auto& a:args) av.push_back(const_cast<char*>(a.c_str()));
+        av.push_back(nullptr); execvp(av[0],av.data()); _exit(127);
+    }
+    int st=0; while(waitpid(pid,&st,0)<0 && errno==EINTR) {}
+    return WIFEXITED(st)?WEXITSTATUS(st):128;
+}
 static int command(const std::vector<std::string>& args) {
     pid_t pid=fork(); if(pid<0) return 127;
     if(pid==0) { std::vector<char*> av; for(const auto& a:args) av.push_back(const_cast<char*>(a.c_str())); av.push_back(nullptr); execvp(av[0],av.data()); _exit(127); }
     int st=0; waitpid(pid,&st,0); return WIFEXITED(st)?WEXITSTATUS(st):128;
 }
-static int command_monitored(const std::vector<std::string>& args,const std::string& sourcePath) {
+static std::string classify_kernel_failure(std::string message) {
+    std::transform(message.begin(),message.end(),message.begin(),[](unsigned char c){return (char)std::tolower(c);});
+    if(message.find("xhci")!=std::string::npos && (message.find("died")!=std::string::npos || message.find("halt")!=std::string::npos || message.find("controller")!=std::string::npos))
+        return "USB CONTROLLER/TRANSPORT FAILURE — kernel reports a controller fault; electrical diagnosis is delegated to techPowerDetector.";
+    if(message.find("unable to enumerate")!=std::string::npos || message.find("device descriptor")!=std::string::npos || (message.find("reset")!=std::string::npos && message.find("failed")!=std::string::npos))
+        return "USB ENUMERATION/RESET FAILURE — electrical diagnosis is delegated to techPowerDetector.";
+    if((message.find("usb")!=std::string::npos || message.find("uas")!=std::string::npos || message.find("usb-storage")!=std::string::npos) &&
+       (message.find("i/o error")!=std::string::npos || message.find("timed out")!=std::string::npos || message.find("timeout")!=std::string::npos || message.find("error -")!=std::string::npos || message.find("abort")!=std::string::npos))
+        return "USB TRANSPORT/COMMUNICATION FAILURE — kernel reports USB/UAS errors or timeouts. I/O stopped; preserve the mapfile and avoid repeated retries.";
+    return {};
+}
+static fs::path usb_sysfs_device_path(const Device& device) {
+    std::error_code ec;
+    fs::path node=fs::canonical(fs::path("/sys/class/block")/device.name/"device",ec);
+    if(ec) return {};
+    for(fs::path current=node; !current.empty() && current!=current.root_path(); current=current.parent_path())
+        if(!read_sysfs_value(current/"idVendor").empty() && !read_sysfs_value(current/"idProduct").empty()) return current;
+    return {};
+}
+static std::string json_string_field(const std::string& json,const std::string& key) {
+    const std::regex field("\""+key+"\"\\s*:\\s*\"([^\"]*)\"");
+    std::smatch match;
+    return std::regex_search(json,match,field) ? match[1].str() : std::string{};
+}
+static void append_monitor_event(const std::string& imagePath,const std::string& message) {
+    if(imagePath.empty()) return;
+    const std::string path=imagePath+".events.log";
+    int fd=open(path.c_str(),O_WRONLY|O_CREAT|O_APPEND|O_CLOEXEC|O_NOFOLLOW,0600);
+    if(fd<0) return;
+    struct stat st{};
+    if(fstat(fd,&st)!=0 || !S_ISREG(st.st_mode)) { close(fd); return; }
+    (void)fchmod(fd,0600);
+    const std::time_t now=std::time(nullptr);
+    std::tm utc{};
+    char stamp[32]{};
+    if(gmtime_r(&now,&utc)) std::strftime(stamp,sizeof(stamp),"%Y-%m-%dT%H:%M:%SZ",&utc);
+    const std::string line=std::string(stamp)+" "+message+"\n";
+    (void)write(fd,line.data(),line.size());
+    (void)fsync(fd);
+    close(fd);
+}
+static std::string power_event_failure(const std::string& json,const std::string& expectedPort) {
+    const auto event=json_string_field(json,"event");
+    const auto port=json_string_field(json,"port");
+    const auto device=json_string_field(json,"device");
+    if(event.empty() || (port.empty() && device.empty())) return {};
+    if(!expectedPort.empty() && port!=expectedPort && device!=expectedPort) return {};
+    const auto target=port.empty()?device:port;
+    if(event=="POWER_OVERCURRENT" || event=="POWER_SHORT_CIRCUIT")
+        return "ELECTRICAL FAULT — techPowerDetector reported "+event+" on "+target+". Recovery stopped; keep the port disabled until techPowerDetector confirms a safe state.";
+    if(event=="POWER_UNDERVOLTAGE" || event=="POWER_BROWNOUT" || event=="POWER_SURGE" || event=="POWER_LIMIT_EXCEEDED")
+        return "USB POWER INTEGRITY FAULT — techPowerDetector reported "+event+" on "+target+". Recovery stopped and the session was preserved.";
+    if(event=="SENSOR_FAULT" || event=="TELEMETRY_LOST")
+        return "POWER TELEMETRY UNAVAILABLE — techPowerDetector reported "+event+". Recovery stopped because electrical safety cannot be verified.";
+    return {};
+}
+static int open_power_event_socket() {
+    const std::string path="/run/techbrute/techpowerdetector.sock";
+    int fd=socket(AF_UNIX,SOCK_DGRAM|SOCK_NONBLOCK|SOCK_CLOEXEC,0);
+    if(fd<0) return -1;
+    sockaddr_un address{}; address.sun_family=AF_UNIX;
+    if(path.size()>=sizeof(address.sun_path)) { close(fd); errno=ENAMETOOLONG; return -1; }
+    std::error_code ec;
+    fs::create_directories("/run/techbrute",ec);
+    if(ec) { close(fd); return -1; }
+    std::strncpy(address.sun_path,path.c_str(),sizeof(address.sun_path)-1);
+    struct stat existing{};
+    if(lstat(path.c_str(),&existing)==0) {
+        if(!S_ISSOCK(existing.st_mode)) { close(fd); errno=EEXIST; return -1; }
+        int probe=socket(AF_UNIX,SOCK_DGRAM|SOCK_CLOEXEC,0);
+        if(probe<0) { close(fd); return -1; }
+        const int connected=connect(probe,reinterpret_cast<sockaddr*>(&address),sizeof(address));
+        const int probeError=errno;
+        close(probe);
+        if(connected==0) { close(fd); errno=EADDRINUSE; return -1; }
+        if(probeError!=ECONNREFUSED && probeError!=ENOENT) { close(fd); errno=probeError; return -1; }
+        unlink(path.c_str());
+    }
+    if(bind(fd,reinterpret_cast<sockaddr*>(&address),sizeof(address))!=0) { close(fd); return -1; }
+    chmod(path.c_str(),0660);
+    return fd;
+}
+static int command_monitored(const std::vector<std::string>& args,const std::string& sourcePath,const std::string& expectedUsbId,const std::string& usbPortPath,bool testVirtualSource) {
+    const std::string usbPortToken=fs::path(usbPortPath).filename().string();
+    const std::string imagePath=args.size()>=5 ? args[4] : std::string{};
+    auto logMonitorEvent=[&](const std::string& message) { append_monitor_event(imagePath,message); };
+    const int powerFd=open_power_event_socket();
+    if(powerFd<0 && !testVirtualSource) {
+        std::cerr<<"CRITICAL: techPowerDetector is unavailable or its event socket is already owned. Electrical safety telemetry is required before imaging.\n";
+        return 125;
+    }
+    auto lastPowerHeartbeat=std::chrono::steady_clock::now();
+    if(!testVirtualSource) {
+        if(usbPortToken.empty()) { close(powerFd); unlink("/run/techbrute/techpowerdetector.sock"); std::cerr<<"CRITICAL: USB port identity is unavailable; techPowerDetector cannot be correlated to this source.\n"; return 125; }
+        bool ready=false;
+        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
+        while(std::chrono::steady_clock::now()<deadline && !ready) {
+            pollfd pfd{powerFd,POLLIN,0};
+            if(poll(&pfd,1,100)>0 && (pfd.revents&POLLIN)) {
+                char payload[4096]; const ssize_t count=recv(powerFd,payload,sizeof(payload)-1,0);
+                if(count>0) {
+                    payload[count]='\0';
+                    if(json_string_field(payload,"port")==usbPortToken) {
+                        const auto startupFailure=power_event_failure(payload,usbPortToken);
+                        if(!startupFailure.empty()) {
+                            logMonitorEvent("STARTUP_FAULT "+startupFailure);
+                            close(powerFd);
+                            unlink("/run/techbrute/techpowerdetector.sock");
+                            std::cerr<<"CRITICAL: "<<startupFailure<<" Imaging was not started.\n";
+                            return 125;
+                        }
+                        if(json_string_field(payload,"event")=="MONITOR_READY") {
+                            ready=true;
+                            logMonitorEvent("MONITOR_READY port="+usbPortToken+" usb_id="+expectedUsbId);
+                        }
+                    }
+                }
+            }
+        }
+        if(!ready) { logMonitorEvent("STARTUP_ABORT techPowerDetector MONITOR_READY timeout port="+usbPortToken); close(powerFd); unlink("/run/techbrute/techpowerdetector.sock"); std::cerr<<"CRITICAL: techPowerDetector did not report MONITOR_READY for USB port "<<usbPortToken<<". Imaging was not started.\n"; return 125; }
+        lastPowerHeartbeat=std::chrono::steady_clock::now();
+    }
     pid_t pid=fork();
-    if(pid<0) return 127;
+    if(pid<0) { if(powerFd>=0) { close(powerFd); unlink("/run/techbrute/techpowerdetector.sock"); } return 127; }
     if(pid==0) {
         setpgid(0,0);
         std::vector<char*> av;
@@ -174,8 +313,13 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
     }
     setpgid(pid,pid);
     int status=0;
+    const int kmsgFd=open("/dev/kmsg",O_RDONLY|O_NONBLOCK|O_CLOEXEC);
+    if(kmsgFd>=0) (void)lseek(kmsgFd,0,SEEK_END);
     auto stopForDeviceFailure=[&](const std::string& reason) {
-        std::cerr<<"CRITICAL: "<<reason<<" Stopping ddrescue and preserving the image, mapfile and identity record.\\n";
+        logMonitorEvent("STOP "+reason);
+        std::cerr<<"CRITICAL: "<<reason<<" Stopping ddrescue and preserving the image, mapfile and identity record.\n";
+        if(kmsgFd>=0) close(kmsgFd);
+        if(powerFd>=0) { close(powerFd); unlink("/run/techbrute/techpowerdetector.sock"); }
         kill(-pid,SIGTERM);
         for(int i=0;i<20;++i) {
             if(waitpid(pid,&status,WNOHANG)==pid) return 125;
@@ -185,21 +329,87 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
         while(waitpid(pid,&status,0)<0 && errno==EINTR) {}
         return 125;
     };
-    auto nextProbe=std::chrono::steady_clock::now();
+    const bool canProbe=exists_cmd("timeout") && exists_cmd("blockdev");
+    if(!canProbe) std::cerr<<"WARNING: timeout/coreutils or blockdev/util-linux is missing; active imaging can detect block-node disappearance but cannot perform bounded communication probes.\n";
+    auto nextBlockProbe=std::chrono::steady_clock::now();
+    auto nextIdentityProbe=nextBlockProbe;
     for(;;) {
         pid_t done=waitpid(pid,&status,WNOHANG);
-        if(done==pid) return WIFEXITED(status)?WEXITSTATUS(status):128;
-        if(done<0 && errno!=EINTR) return 128;
-        struct stat sourceStat{};
-        if(stat(sourcePath.c_str(),&sourceStat)!=0 || !S_ISBLK(sourceStat.st_mode))
-            return stopForDeviceFailure("DEVICE DISCONNECTED — the storage block node disappeared during imaging.");
+        if(done==pid) {
+            const int childStatus=WIFEXITED(status)?WEXITSTATUS(status):128;
+            logMonitorEvent("ddrescue exited status="+std::to_string(childStatus));
+            if(kmsgFd>=0) close(kmsgFd);
+            if(powerFd>=0) { close(powerFd); unlink("/run/techbrute/techpowerdetector.sock"); }
+            return childStatus;
+        }
+        if(done<0 && errno!=EINTR) { if(kmsgFd>=0) close(kmsgFd); if(powerFd>=0) { close(powerFd); unlink("/run/techbrute/techpowerdetector.sock"); } return 128; }
+        if(powerFd>=0) {
+            pollfd pfd{powerFd,POLLIN,0};
+            if(poll(&pfd,1,0)>0 && (pfd.revents&POLLIN)) {
+                char payload[4096];
+                const ssize_t count=recv(powerFd,payload,sizeof(payload)-1,0);
+                if(count>0) {
+                    payload[count]='\0';
+                    const auto event=json_string_field(payload,"event");
+                    const auto eventPort=json_string_field(payload,"port");
+                    if(eventPort==usbPortToken && event=="TELEMETRY_OK") lastPowerHeartbeat=std::chrono::steady_clock::now();
+                    const auto failure=power_event_failure(payload,usbPortToken);
+                    if(!failure.empty()) return stopForDeviceFailure(failure);
+                }
+            }
+        }
+        if(kmsgFd>=0) {
+            pollfd pfd{kmsgFd,POLLIN,0};
+            if(poll(&pfd,1,0)>0 && (pfd.revents&POLLIN)) {
+                char buffer[8192];
+                for(;;) {
+                    const ssize_t count=read(kmsgFd,buffer,sizeof(buffer)-1);
+                    if(count<=0) break;
+                    buffer[count]='\0';
+                    std::string event(buffer);
+                    const bool controllerWide=event.find("xhci")!=std::string::npos;
+                    const bool sourceRelated=(!usbPortToken.empty() && event.find(usbPortToken)!=std::string::npos);
+                    if(controllerWide || sourceRelated) {
+                        const auto failure=classify_kernel_failure(event);
+                        if(!failure.empty()) return stopForDeviceFailure(failure);
+                    }
+                }
+            }
+        }
         const auto now=std::chrono::steady_clock::now();
-        if(now>=nextProbe) {
+        if(!testVirtualSource && now-lastPowerHeartbeat>std::chrono::seconds(5)) return stopForDeviceFailure("POWER TELEMETRY LOST — techPowerDetector heartbeat expired; electrical safety cannot be verified.");
+        if(!expectedUsbId.empty() && now>=nextIdentityProbe) {
+            std::string currentId;
+            if(testVirtualSource) {
+                const char* injected=getenv("TECHBRUTE_TEST_USB_HARDWARE_ID");
+                if(injected) currentId=injected;
+            } else if(!usbPortPath.empty()) {
+                const auto vid=read_sysfs_value(fs::path(usbPortPath)/"idVendor");
+                const auto pid=read_sysfs_value(fs::path(usbPortPath)/"idProduct");
+                if(!vid.empty() && !pid.empty()) currentId=vid+":"+pid;
+            }
+            if(currentId.empty())
+                return stopForDeviceFailure("DEVICE MAY HAVE FAILED / IDENTITY UNVERIFIED — the original USB device disappeared from its recorded sysfs path. This is not proof of electrical damage.");
+            if(currentId!=expectedUsbId)
+                return stopForDeviceFailure("DEVICE IDENTITY CHANGED — expected USB Hardware ID "+expectedUsbId+", detected "+currentId+".");
+            nextIdentityProbe=now+std::chrono::seconds(5);
+        }
+        struct stat sourceStat{};
+        if(stat(sourcePath.c_str(),&sourceStat)!=0 || !S_ISBLK(sourceStat.st_mode)) {
+            if(!usbPortPath.empty() && fs::exists(usbPortPath)) {
+                const auto vid=read_sysfs_value(fs::path(usbPortPath)/"idVendor");
+                const auto pid=read_sysfs_value(fs::path(usbPortPath)/"idProduct");
+                if(!vid.empty() && !pid.empty() && vid+":"+pid==expectedUsbId)
+                    return stopForDeviceFailure("DEVICE DETECTED — STORAGE UNAVAILABLE. The original USB device remains enumerated, but its block node disappeared.");
+            }
+            return stopForDeviceFailure("DEVICE MAY HAVE FAILED — DEVICE DISCONNECTED. The USB/storage block node disappeared during imaging; this is not proof of permanent hardware failure.");
+        }
+        if(canProbe && now>=nextBlockProbe) {
             // Bounded read-only capacity ioctl: no extra media-sector reads.
             int probeStatus=command({"timeout","3s","blockdev","--getsize64",sourcePath});
             if(probeStatus!=0)
-                return stopForDeviceFailure("DEVICE NOT RESPONDING — the block node exists, but a bounded storage-control request failed or timed out.");
-            nextProbe=now+std::chrono::seconds(5);
+                return stopForDeviceFailure("DEVICE MAY HAVE FAILED — DEVICE NOT RESPONDING. The block node exists, but a bounded storage-control request failed or timed out; permanent failure is not yet confirmed.");
+            nextBlockProbe=now+std::chrono::seconds(5);
         }
         usleep(100000);
     }
@@ -228,7 +438,7 @@ static int device_state(const std::string& blockPath,const std::optional<std::st
                      <<" is still enumerated, but "<<blockPath<<" is absent. Do not retry I/O; preserve the recovery session.\n";
             return 3;
         }
-        std::cerr<<"CRITICAL: DEVICE DISCONNECTED. No storage block node is available at "<<blockPath<<". Preserve the recovery session.\n";
+        std::cerr<<"CRITICAL: DEVICE MAY HAVE FAILED — DEVICE DISCONNECTED. No storage block node is available at "<<blockPath<<". Preserve the recovery session.\n";
         return 3;
     }
     if(!exists_cmd("timeout") || !exists_cmd("blockdev")) {
@@ -238,7 +448,7 @@ static int device_state(const std::string& blockPath,const std::optional<std::st
     int status=0;
     auto result=run_capture({"timeout","3s","blockdev","--getsize64",blockPath},status);
     if(status!=0 || result.empty()) {
-        std::cerr<<"CRITICAL: DEVICE NOT RESPONDING. The block node exists, but a bounded storage-capacity request failed or timed out. Stop recovery I/O and preserve the session.\n";
+        std::cerr<<"CRITICAL: DEVICE MAY HAVE FAILED — DEVICE NOT RESPONDING. The block node exists, but a bounded storage-capacity request failed or timed out. Stop recovery I/O and preserve the session.\n";
         return 4;
     }
     std::cout<<"DEVICE DETECTED — STORAGE RESPONDING. Capacity: "<<trim(result.front())<<" bytes.\n";
@@ -258,6 +468,27 @@ static int device_state(const std::string& blockPath,const std::optional<std::st
         std::cout<<"USB Hardware ID verified: "<<actual<<"\n";
     }
     return 0;
+}
+static bool exists_cmd(const char* name) {
+    const char* path=getenv("PATH");
+    if(!path) return false;
+    std::stringstream ss(path);
+    std::string dir;
+    while(std::getline(ss,dir,':')) if(access((dir+"/"+name).c_str(),X_OK)==0) return true;
+    return false;
+}
+static std::optional<bool> smart_health(const std::string& dev) {
+    if(!exists_cmd("smartctl")) return std::nullopt;
+    int status=0;
+    auto lines=run_capture({"smartctl","-j","-H",dev},status);
+    std::string json;
+    for(const auto& line:lines) json+=line;
+    if(status & 0x08) return false;
+    if(status & 0x07) return std::nullopt;
+    std::smatch match;
+    static const std::regex passed(R"("smart_status"\s*:\s*\{[^}]*"passed"\s*:\s*(true|false))");
+    if(std::regex_search(json,match,passed)) return match[1].str()=="true";
+    return std::nullopt;
 }
 static int inventory() {
     auto ds=devices();
@@ -433,7 +664,10 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
         int closeStatus=close(identityFd);
         if(!identityOk || closeStatus!=0) throw std::runtime_error("failed to persist source identity record; do not start imaging");
         }
-    int rc=command_monitored({"ddrescue","--force","--no-scrape",src.path,out.string(),map.string()},src.path);
+    const Device& monitoredPhysical=testVirtualSource ? src : physical_device(src,ds);
+    const std::string monitoredUsbId=usb_hardware_identity(monitoredPhysical,testVirtualSource).value();
+    const std::string usbPortPath=usb_sysfs_device_path(monitoredPhysical).string();
+    int rc=command_monitored({"ddrescue","--force","--no-scrape",src.path,out.string(),map.string()},src.path,monitoredUsbId,usbPortPath,testVirtualSource);
     if(rc!=0) { std::cerr<<"Initial pass stopped with status "<<rc<<". Re-run the same command to resume from the mapfile.\n"; return rc; }
     std::cout<<"Initial pass complete. The mapfile is retained for resumable follow-up.\n";
     auto after=testVirtualSource ? std::optional<bool>{} : smart_health(physical_device(src,ds).path);
@@ -442,7 +676,7 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
     if(answer=="RETRY") {
         auto beforeRetry=testVirtualSource ? std::optional<bool>{} : smart_health(physical_device(src,ds).path);
         if(beforeRetry && !*beforeRetry) { std::cerr<<"Retry cancelled: source SMART health is failing. Preserve the current image and mapfile.\n"; return 3; }
-        int rr=command_monitored({"ddrescue","-d","--force","--retry-passes=3",src.path,out.string(),map.string()},src.path);
+        int rr=command_monitored({"ddrescue","-d","--force","--retry-passes=3",src.path,out.string(),map.string()},src.path,monitoredUsbId,usbPortPath,testVirtualSource);
         if(rr!=0) { std::cerr<<"Retry phase stopped with status "<<rr<<"; rerun to resume.\n"; return rr; }
     } else std::cout<<"Retry phase skipped. You can resume later with the same source, image, and mapfile.\n";
     return 0;
@@ -520,7 +754,7 @@ static int inspect_image(const std::string& image) {
     std::cout<<"This command did not modify the image.\\n";
     return 0;
 }
-static int deep_rescue(const std::string& image,const std::string& destination) {
+static int deep_rescue(const std::string& image,const std::string& destination,bool confirmed=false,const std::optional<std::string>& logPath=std::nullopt) {
     if(geteuid()!=0) throw std::runtime_error("deep-rescue requires root for device and mount verification");
     if(!exists_cmd("photorec")) throw std::runtime_error("PhotoRec is required (package: testdisk)");
     struct stat is{}, ds{};
@@ -535,10 +769,14 @@ static int deep_rescue(const std::string& image,const std::string& destination) 
     auto inventory=devices();
     verify_destination_not_original_source(image,dest,inventory);
     std::cout<<"PhotoRec will scan the image read-only and write carved files into: "<<dest<<"\n";
-    std::cout<<"Carved files may have generic names and may lack original paths or metadata.\\n";
-    std::cout<<"Type CARVE to start: "; std::string answer; std::cin>>answer;
-    if(answer!="CARVE") { std::cout<<"Cancelled.\\n"; return 1; }
-    return command({"photorec","/log","/d",dest.string(),image});
+    std::cout<<"Carved files may have generic names and may lack original paths or metadata.\n";
+    if(!confirmed) {
+        std::cout<<"Type CARVE to start: "; std::string answer; std::cin>>answer;
+        if(answer!="CARVE") { std::cout<<"Cancelled.\n"; return 1; }
+    }
+    const auto log=logPath ? *logPath : (dest/"PhotoRec.log").string();
+    return command_to_file({"photorec","/logname",log,"/d",dest.string(),"/cmd",image,"partition_none,options,fileopt,everything,enable,search"},
+                           logPath ? fs::path(log+".stdout") : dest/"PhotoRec.stdout.log");
 }
 
 
@@ -562,7 +800,8 @@ static int filesystem_info(const std::string& image,const std::optional<std::str
     return 0;
 }
 static int structure_rescue(const std::string& image,const std::string& destination,
-                            const std::string& mode,const std::optional<std::string>& offset) {
+                            const std::string& mode,const std::optional<std::string>& offset,
+                            bool confirmed=false,const std::optional<std::string>& logPath=std::nullopt) {
     if(geteuid()!=0) throw std::runtime_error("structure-rescue requires root for device and mount verification");
     if(!exists_cmd("tsk_recover")) throw std::runtime_error("The Sleuth Kit is required (package: sleuthkit)");
     struct stat is{}, ds{};
@@ -587,15 +826,99 @@ static int structure_rescue(const std::string& image,const std::string& destinat
     args.push_back(image); args.push_back(dest.string());
     std::cout<<"Structure-aware recovery using The Sleuth Kit.\n"
              <<"Mode: "<<mode<<"\nDestination: "<<dest<<"\n"
-             <<"The image is read-only; recovered directory paths and names are preserved when filesystem metadata permits.\n"
-             <<"Type STRUCTURE to begin: ";
-    std::string answer; std::cin>>answer;
-    if(answer!="STRUCTURE") { std::cout<<"Cancelled.\n"; return 1; }
-    return command(args);
+             <<"The image is read-only; recovered directory paths and names are preserved when filesystem metadata permits.\n";
+    if(!confirmed) {
+        std::cout<<"Type STRUCTURE to begin: ";
+        std::string answer; std::cin>>answer;
+        if(answer!="STRUCTURE") { std::cout<<"Cancelled.\n"; return 1; }
+    }
+    return logPath ? command_to_file(args,*logPath) : command(args);
 }
 
 
 
+struct RecoveryMapSummary { unsigned long long rescued=0,bad=0,nonTrimmed=0,nonScraped=0,nonTried=0; };
+static RecoveryMapSummary summarize_mapfile(const fs::path& map) {
+    RecoveryMapSummary result; std::ifstream in(map); std::string line;
+    while(std::getline(in,line)) {
+        if(line.empty() || line[0]==35) continue;
+        std::istringstream row(line); std::string pos,size,state;
+        if(!(row>>pos>>size>>state) || pos.rfind("0x",0)!=0 || size.rfind("0x",0)!=0 || state.size()!=1) continue;
+        unsigned long long bytes=0;
+        try { bytes=std::stoull(size,nullptr,16); } catch(...) { continue; }
+        if(state=="+") result.rescued+=bytes;
+        else if(state=="-") result.bad+=bytes;
+        else if(state=="*") result.nonTrimmed+=bytes;
+        else if(state=="/") result.nonScraped+=bytes;
+        else if(state=="?") result.nonTried+=bytes;
+    }
+    return result;
+}
+static int run_full_recovery_methods(const std::string& image,const fs::path& session) {
+    struct Part { unsigned long long start=0,length=0; std::string description; };
+    std::vector<Part> parts;
+    if(exists_cmd("mmls")) {
+        int status=0; const auto lines=run_capture({"mmls",image},status);
+        static const std::regex row(R"(^\s*\d{3}:\s+\d{3}:\d{3}\s+(\d+)\s+(\d+)\s+(\d+)\s+(.+?)\s*$)");
+        if(status==0) for(const auto& line:lines) {
+            std::smatch m; if(!std::regex_match(line,m,row)) continue;
+            try { Part p{std::stoull(m[1].str()),std::stoull(m[3].str()),m[4].str()}; if(p.length) parts.push_back(p); } catch(...) {}
+        }
+    }
+    const fs::path logs=session/"Logs"; const fs::path reports=session/"Reports";
+    std::ofstream summary(reports/"RecoverySummary.txt",std::ios::app);
+    if(!summary) throw std::runtime_error("cannot create RecoverySummary.txt");
+    summary<<"\nRecovery methods started: "<<std::time(nullptr)<<" (Unix time)\nImage: "<<image<<"\n";
+    bool methodFailure=false;
+    auto runStructure=[&](const std::string& label,const fs::path& dest,const std::string& mode,const std::optional<std::string>& offset) {
+        std::error_code ec; fs::create_directories(dest,ec);
+        if(ec) { methodFailure=true; summary<<label<<": FAILED to create destination: "<<ec.message()<<"\n"; return; }
+        const fs::path log=logs/(label+".log");
+        int rc=2;
+        try { rc=structure_rescue(image,dest.string(),mode,offset,true,log.string()); }
+        catch(const std::exception& e) { summary<<label<<": FAILED: "<<e.what()<<"\n"; methodFailure=true; return; }
+        summary<<label<<": "<<(rc==0?"COMPLETED":"FAILED")<<" (exit "<<rc<<"), log="<<log<<"\n";
+        if(rc!=0) methodFailure=true;
+    };
+    if(parts.empty()) {
+        const fs::path root=session/"WholeImageStructure";
+        runStructure("whole-image-deleted",root/"Deleted","deleted",std::nullopt);
+        runStructure("whole-image-allocated",root/"Allocated","allocated",std::nullopt);
+        runStructure("whole-image-all",root/"All","all",std::nullopt);
+    } else {
+        for(size_t i=0;i<parts.size();++i) {
+            const std::string label="par"+std::to_string(i+1);
+            const fs::path root=session/label/"Structure";
+            const auto offset=std::optional<std::string>(std::to_string(parts[i].start));
+            summary<<label<<" partition start="<<parts[i].start<<" length="<<parts[i].length<<" description="<<parts[i].description<<"\n";
+            runStructure(label+"-deleted",root/"Deleted","deleted",offset);
+            runStructure(label+"-allocated",root/"Allocated","allocated",offset);
+            runStructure(label+"-all",root/"All","all",offset);
+        }
+    }
+    const fs::path deep=session/"Deep"; std::error_code ec; fs::create_directories(deep,ec);
+    if(ec) { methodFailure=true; summary<<"PhotoRec: FAILED to create destination: "<<ec.message()<<"\n"; }
+    else {
+        const fs::path log=logs/"PhotoRec.log"; int rc=2;
+        try { rc=deep_rescue(image,deep.string(),true,log.string()); }
+        catch(const std::exception& e) { summary<<"PhotoRec: FAILED: "<<e.what()<<"\n"; methodFailure=true; rc=2; }
+        if(rc==0) summary<<"PhotoRec: COMPLETED, log="<<log<<"\n";
+        else { summary<<"PhotoRec: FAILED (exit "<<rc<<"), log="<<log<<"\n"; methodFailure=true; }
+    }
+    fs::path map=image; map += ".map";
+    const auto m=summarize_mapfile(map);
+    summary<<"\nMapfile accounting (bytes): rescued="<<m.rescued<<" bad="<<m.bad
+           <<" non_trimmed="<<m.nonTrimmed<<" non_scraped="<<m.nonScraped<<" non_tried="<<m.nonTried<<"\n";
+    std::string finalStatus;
+    if(m.bad>0) finalStatus="CRITICAL — unrecovered source sectors remain; preserve image and mapfile";
+    else if(m.nonTrimmed+m.nonScraped+m.nonTried>0) finalStatus="INCOMPLETE — mapfile still contains areas not fully recovered";
+    else if(methodFailure) finalStatus="PARTIAL — imaging map has no known bad sectors, but one or more file-recovery methods failed";
+    else finalStatus="RECOVERY METHODS COMPLETED — no known unreadable sectors; this is not proof every file is intact";
+    summary<<"Final status: "<<finalStatus<<"\nCompleted: "<<std::time(nullptr)<<" (Unix time)\n";
+    summary.close();
+    std::cout<<"\ntechBrute final recovery status: "<<finalStatus<<"\nRecovery summary: "<<(reports/"RecoverySummary.txt")<<"\n";
+    return (m.bad>0 || m.nonTrimmed+m.nonScraped+m.nonTried>0 || methodFailure)?3:0;
+}
 static void print_device_diagnostics(std::ostream& out,const Device& source,const std::vector<Device>& ds) {
     const Device* physicalPtr=nullptr;
     bool resolvedPhysical=true;
@@ -614,8 +937,10 @@ static void print_device_diagnostics(std::ostream& out,const Device& source,cons
     out<<"Requested device: "<<source.path<<"\n";
     if(resolvedPhysical) out<<"Physical device: "<<physical.path<<"\n";
     else out<<"Backing device: unresolved virtual block layer ("<<source.type<<"); physical-device SMART data is not applicable\n";
+    const auto usbId=usb_hardware_identity(physical).value();
     out<<"Device type: "<<source.type<<"\nModel: "<<physical.model<<"\nVendor: "<<physical.vendor
        <<"\nSerial: "<<physical.serial<<"\nWWN: "<<physical.wwn<<"\nTransport: "<<physical.tran
+       <<"\nUSB Hardware ID (VID:PID): "<<(usbId.empty()?"UNAVAILABLE / NOT USB":usbId)
        <<"\nCapacity bytes: "<<physical.size<<"\nCapacity human: "<<human_size(physical.size)
        <<"\nMajor:Minor: "<<physical.majmin<<"\nRemovable: "<<physical.rm
        <<"\nRead-only: "<<physical.ro<<"\n";
@@ -837,13 +1162,18 @@ static int interactive() {
     std::cout<<"Recovery destination root [ /recovery ]: ";
     std::getline(std::cin>>std::ws,root);
     if(root.empty()) root="/recovery";
+    return recover_automatic(src.path,root);
+}
+static int recover_automatic(const std::string& sourcePath,const std::string& root) {
+    auto ds=devices();
+    const auto& src=find_device(ds,sourcePath);
+    if(src.type!="disk") throw std::runtime_error("recover currently expects a whole physical disk; use scan for partition-level diagnostics");
     int prep=prepare_session(src.path,root);
     if(prep!=0) return prep;
     std::time_t now=std::time(nullptr); std::tm local{};
     if(!localtime_r(&now,&local)) throw std::runtime_error("cannot determine local date");
     char date[16]{}; std::strftime(date,sizeof(date),"%Y-%m-%d",&local);
     fs::path image=fs::path(root)/"techBrute"/date/"dev"/src.name/"Images"/(src.name+".img");
-    std::cout<<"\nImage will be saved to "<<image<<"\n";
     int imageStatus=rescue(src.path,image.string());
     if(imageStatus!=0) return imageStatus;
     fs::path session=image.parent_path().parent_path();
@@ -869,8 +1199,9 @@ static int recover_automatic(const std::string& sourcePath,const std::string& ro
     fs::path partitionReport=session/"Reports"/"ImagePartitionMap.txt";
     std::cout<<"Imaging completed. Discovering partition offsets from the image...\n";
     int mapStatus=discover_image_partitions(image.string(),partitionReport.string());
-    if(mapStatus!=0) std::cerr<<"Partition discovery did not identify a supported partition table; preserve the image and mapfile.\n";
-    return mapStatus;
+    if(mapStatus!=0) std::cerr<<"Partition discovery did not identify a supported partition table; attempting whole-image recovery methods.\n";
+    const int recoveryStatus=run_full_recovery_methods(image.string(),session);
+    return recoveryStatus!=0 ? recoveryStatus : mapStatus;
 }
 static int launch_gui() {
     if(!exists_cmd("techbrute-gui"))

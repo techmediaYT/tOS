@@ -12,7 +12,7 @@ This repository contains the tOS project entry point and recovery tooling.
 Dependencies on Debian/Ubuntu:
 
 ```sh
-sudo apt install build-essential cmake util-linux smartmontools gddrescue testdisk sleuthkit
+sudo apt install build-essential cmake coreutils util-linux smartmontools gddrescue testdisk sleuthkit
 # Optional: Qt 6 GUI with compositor-owned techBlur on Wayland
 sudo apt install qt6-base-dev qt6-wayland-dev qt6-wayland-private-dev qt6-base-private-dev
 # Optional: native Wayland techBlur integration and Qt private platform interface
@@ -20,6 +20,12 @@ sudo apt install qt6-wayland-dev qt6-base-private-dev
 cmake -S tools/techbrute -B build/techbrute -DCMAKE_BUILD_TYPE=Release
 cmake --build build/techbrute --parallel
 sudo cmake --install build/techbrute
+
+# Configure techPowerDetector ONLY when the board exposes calibrated per-port sensors.
+sudo install -Dm644 /usr/local/etc/techpowerdetector.conf.example /etc/techpowerdetector.conf
+sudoedit /etc/techpowerdetector.conf
+sudo systemctl daemon-reload
+sudo systemctl enable --now techpowerdetector.service
 
 # Launch the graphical workspace (when Qt 6 Widgets is installed)
 sudo techBrute -g
@@ -38,6 +44,14 @@ sudo techbrute filesystem-info /path/disk.img PARTITION_START_SECTOR
 sudo techbrute structure-rescue /path/disk.img /mnt/healthy-empty-drive/recovered deleted PARTITION_START_SECTOR
 sudo techbrute deep-rescue /path/disk.img /mnt/healthy-empty-drive/carved
 ```
+
+### Electrical fault monitoring — techPowerDetector
+
+Electrical measurements are handled by the **techPowerDetector** daemon, built and installed alongside techBrute. It reads administrator-configured outgoing-voltage/current and incoming-voltage/current sensor attributes from Linux sysfs, checks them against hardware-specific thresholds, optionally consumes a hardware short-circuit flag, and forwards port-scoped JSON events to `/run/techbrute/techpowerdetector.sock`. It never invents measurements, writes to sensor sysfs, or automatically resets/power-cycles a USB port. If the board does not expose calibrated per-port sensors, electrical protection is unavailable and must not be represented as active.
+
+After installing, copy `/usr/local/etc/techpowerdetector.conf.example` to `/etc/techpowerdetector.conf`, replace the example paths and thresholds with values verified for the actual controller/sensors, then enable `techpowerdetector.service`. The daemon refuses incomplete or non-sysfs configurations and latches sensor/electrical faults until an operator inspects the hardware and restarts it. It emits MONITOR_READY and TELEMETRY_OK only while all configured measurements remain within the configured envelope. Physical-device imaging fails closed unless techBrute receives a port-matched MONITOR_READY handshake and continuing TELEMETRY_OK heartbeats. Faults stop ddrescue and preserve the image/mapfile/session.
+
+The receiver contract, units, event names, and hardware configuration requirements are documented in [TECHPOWERDETECTOR_PROTOCOL.md](tools/techbrute/TECHPOWERDETECTOR_PROTOCOL.md). Actual sensor availability, calibration, thresholds, and physical port-control behavior remain board-specific and require hardware validation; the software cannot detect a short circuit unless the hardware exposes a corresponding signal or a validated current limit trips.
 
 ### Live device-failure monitoring
 

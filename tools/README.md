@@ -9,7 +9,7 @@ The native executable is in [techbrute/](techbrute/). It is built with CMake and
 Debian/Ubuntu:
 
 ```sh
-sudo apt install build-essential cmake util-linux smartmontools gddrescue testdisk sleuthkit
+sudo apt install build-essential cmake coreutils util-linux smartmontools gddrescue testdisk sleuthkit
 # Optional: Qt 6 GUI with compositor-owned techBlur on Wayland
 sudo apt install qt6-base-dev qt6-wayland-dev qt6-wayland-private-dev qt6-base-private-dev
 # Optional: native Wayland techBlur integration and Qt private platform interface
@@ -58,6 +58,14 @@ sudo techbrute prepare-session /dev/sdX /recovery
 This creates `/recovery/techBrute/YYYY-MM-DD/dev/sdX/` with `Images/`, `Logs/`, `Reports/`, and sequential `par1/`, `par2/` directories (each containing `Detection.txt`, `Structure/`, and `Deep/`). `Reports/DeviceReport.txt`, `Reports/PartitionMap.txt`, and `Logs/Detection.txt` record detected identity, SMART, udev properties, USB topology/speed where available, sysfs metadata, current-boot kernel messages, and partition mapping. Existing files are never overwritten.
 
 Run a standalone diagnostic report with `techbrute report /dev/sdX [report.txt]`. Detection is best-effort: missing permissions/tools are reported as unavailable. Metadata anomalies are not proof of counterfeit capacity; techBrute deliberately does not run destructive capacity tests on the source.
+
+### techPowerDetector electrical telemetry
+
+The native **techPowerDetector** daemon is built and installed with techBrute. It reads explicitly configured outgoing-voltage/current and incoming-voltage/current sensor attributes from Linux sysfs, evaluates administrator-supplied hardware-specific limits, optionally reads a digital short-circuit flag, and sends port-scoped JSON datagrams to `/run/techbrute/techpowerdetector.sock`. It never fabricates sensor values, writes sensor sysfs, or automatically resets/power-cycles USB ports. If the machine exposes no calibrated per-port sensors, this feature cannot provide electrical protection.
+
+After installation, copy `/usr/local/etc/techpowerdetector.conf.example` to `/etc/techpowerdetector.conf`, replace every example path and threshold using the actual controller/sensor documentation, then run `sudo systemctl daemon-reload && sudo systemctl enable --now techpowerdetector.service`. The service refuses incomplete/non-sysfs configurations and latches faults until an operator inspects the hardware and restarts it. It emits MONITOR_READY and TELEMETRY_OK only while all configured measurements are valid and inside the configured safety envelope. Physical-device imaging fails closed unless techBrute receives a port-matched MONITOR_READY and continuing TELEMETRY_OK heartbeats; faults stop imaging and preserve the mapfile/session.
+
+See [TECHPOWERDETECTOR_PROTOCOL.md](techbrute/TECHPOWERDETECTOR_PROTOCOL.md) for the event contract, units, thresholds and limitations. Actual sensor availability, calibration, thresholds and physical port-control behavior remain board-specific and require hardware validation; a short circuit can only be detected if the board exposes a corresponding signal or a validated current limit trips.
 
 ### Real hardware failure detection
 
