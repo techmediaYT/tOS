@@ -233,16 +233,19 @@ static int deep_rescue(const std::string& image,const std::string& destination) 
         throw std::runtime_error("REFUSED: recovery destination must be on a different filesystem from the source image");
     if(fs::directory_iterator(dest)!=fs::directory_iterator())
         throw std::runtime_error("REFUSED: recovery destination must be empty; existing files will not be overwritten");
-    auto srcHealth=smart_health(findmnt_source(fs::path(image)));
+    auto inventory=devices();
+    auto imageDevPath=findmnt_source(fs::path(image));
     auto dstDev=findmnt_source(dest);
-    const auto& d=find_device(devices(),dstDev);
+    const auto& imageDev=find_device(inventory,imageDevPath);
+    const auto& d=find_device(inventory,dstDev);
+    if(root_disk(imageDev,inventory)==root_disk(d,inventory))
+        throw std::runtime_error("REFUSED: carving destination is on the same physical disk as the source image");
     auto destHealth=smart_health(d.path);
     if(destHealth && !*destHealth) {
         std::cerr<<"This drive has signs of critical damage. We recommend to not save the recovered data to this drive.\\n";
         throw std::runtime_error("destination SMART health check failed");
     }
     if(!destHealth) std::cerr<<"WARNING: destination SMART health is unknown.\\n";
-    (void)srcHealth;
     std::cout<<"PhotoRec will scan the image read-only and write carved files into: "<<dest<<"\\n";
     std::cout<<"Carved files may have generic names and may lack original paths or metadata.\\n";
     std::cout<<"Type CARVE to start: "; std::string answer; std::cin>>answer;
