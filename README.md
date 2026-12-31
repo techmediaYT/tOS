@@ -39,6 +39,12 @@ sudo techbrute structure-rescue /path/disk.img /mnt/healthy-empty-drive/recovere
 sudo techbrute deep-rescue /path/disk.img /mnt/healthy-empty-drive/carved
 ```
 
+### Electrical fault monitoring — techPowerDetector
+
+Electrical measurements are owned by **techPowerDetector**, not inferred by techBrute. The detector monitors outgoing USB power and incoming electrical conditions, then forwards port-scoped events to techBrute over `/run/techbrute/techpowerdetector.sock`. techBrute stops ddrescue and preserves the recovery session when it receives an overcurrent, short-circuit, undervoltage, brownout, surge, power-limit, sensor-fault, or telemetry-loss event. Physical-device imaging fails closed if the event socket cannot be acquired. techBrute never power-cycles a port or declares an electrical fault from a generic kernel message.
+
+The receiver contract and JSON datagram format are documented in [TECHPOWERDETECTOR_PROTOCOL.md](tools/techbrute/TECHPOWERDETECTOR_PROTOCOL.md). This implements the techBrute receiving side only; the separate techPowerDetector sensor drivers, calibration, sender, and hardware validation remain required before electrical protection can be called operational.
+
 ### Live device-failure monitoring
 
 The real Linux CLI reads USB VID:PID from the device sysfs ancestry and records it alongside serial, WWN, model, vendor, capacity, and kernel identity in the image source record. A resume is refused if a previously recorded USB VID:PID changes or can no longer be verified. `device-state` performs a bounded, read-only capacity request and reports a missing block node, a still-enumerated USB device without storage, a non-responsive block device, or a responding device. During active ddrescue imaging, techBrute watches for block-node disappearance and periodically performs a bounded read-only block-capacity request; on failure it terminates the ddrescue process group and retains the image, mapfile, and identity record. These checks use the real host sysfs/block interfaces; test-only virtual-device identity injection is confined to CI.
