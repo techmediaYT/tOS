@@ -444,10 +444,23 @@ static int structure_rescue(const std::string& image,const std::string& destinat
 
 
 static void print_device_diagnostics(std::ostream& out,const Device& source,const std::vector<Device>& ds) {
-    const auto& physical=physical_device(source,ds);
+    const Device* physicalPtr=nullptr;
+    bool resolvedPhysical=true;
+    try {
+        physicalPtr=&physical_device(source,ds);
+    } catch(const std::runtime_error&) {
+        // Virtual block layers (loop and device-mapper) are useful diagnostic
+        // targets in tests and stacked-storage setups, but are not physical disks.
+        if(source.type!="loop" && source.type!="dm") throw;
+        physicalPtr=&source;
+        resolvedPhysical=false;
+    }
+    const auto& physical=*physicalPtr;
     out<<"techBrute advanced device detection\n";
     out<<"Captured: "<<std::time(nullptr)<<" (Unix time)\n";
-    out<<"Requested device: "<<source.path<<"\nPhysical device: "<<physical.path<<"\n";
+    out<<"Requested device: "<<source.path<<"\n";
+    if(resolvedPhysical) out<<"Physical device: "<<physical.path<<"\n";
+    else out<<"Backing device: unresolved virtual block layer ("<<source.type<<"); physical-device SMART data is not applicable\n";
     out<<"Device type: "<<source.type<<"\nModel: "<<physical.model<<"\nVendor: "<<physical.vendor
        <<"\nSerial: "<<physical.serial<<"\nWWN: "<<physical.wwn<<"\nTransport: "<<physical.tran
        <<"\nCapacity bytes: "<<physical.size<<"\nCapacity human: "<<human_size(physical.size)
@@ -462,9 +475,10 @@ static void print_device_diagnostics(std::ostream& out,const Device& source,cons
     if(generic(physical.model) || generic(physical.vendor) || generic(physical.serial))
         out<<"INCOMPLETE / GENERIC IDENTIFIERS — obtain the exact make/model/serial from the manufacturer if available.\n";
     else out<<"manufacturer/model/serial fields are populated; verify against the physical label.\n";
-    auto health=smart_health(physical.path);
+    auto health=(resolvedPhysical && (physical.type=="disk" || physical.type=="mpath"))
+        ? smart_health(physical.path) : std::optional<bool>{};
     out<<"SMART overall health: ";
-    if(!health) out<<"UNKNOWN or unsupported\n";
+    if(!health) out<<"UNKNOWN or not applicable to virtual block layer\n";
     else out<<(*health?"PASSED":"FAILING")<<"\n";
     out<<"\n--- udev properties (best effort) ---\n";
     if(exists_cmd("udevadm")) {
@@ -537,8 +551,8 @@ static void print_device_diagnostics(std::ostream& out,const Device& source,cons
 static int report_device(const std::string& sourcePath,const std::optional<std::string>& outputPath) {
     auto ds=devices();
     const auto& source=find_device(ds,sourcePath);
-    if(source.type!="disk" && source.type!="part")
-        throw std::runtime_error("report requires a disk or partition device");
+    if(source.type!="disk" && source.type!="part" && source.type!="dm" && source.type!="loop")
+        throw std::runtime_error("report requires a disk, partition, or supported virtual block device");
     if(outputPath) {
         fs::path p=*outputPath;
         if(p.empty() || p.filename().empty()) throw std::runtime_error("report output must be a file path");
