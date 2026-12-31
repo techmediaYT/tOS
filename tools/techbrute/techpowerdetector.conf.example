@@ -17,6 +17,8 @@
 # min_outgoing_voltage_mv=4500
 # max_outgoing_voltage_mv=5500
 # max_outgoing_current_ma=900
+# Optional digital hardware fault flag: 1 means short circuit asserted, 0 means clear.
+# short_circuit_status=/sys/class/hwmon/hwmonX/short_circuit_input
 # min_incoming_voltage_mv=4500
 # max_incoming_voltage_mv=5500
 # max_incoming_current_ma=900
