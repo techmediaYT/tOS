@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -254,6 +255,72 @@ static int deep_rescue(const std::string& image,const std::string& destination) 
     return command({"photorec","/log","/d",dest.string(),image});
 }
 
+
+static int filesystem_info(const std::string& image,const std::optional<std::string>& offset) {
+    struct stat st{};
+    if(stat(image.c_str(),&st)!=0 || !S_ISREG(st.st_mode))
+        throw std::runtime_error("filesystem-info requires an existing regular image file");
+    if(!exists_cmd("mmls") || !exists_cmd("fsstat"))
+        throw std::runtime_error("The Sleuth Kit is required (package: sleuthkit)");
+    std::cout<<"Partition map (sector offsets are relative to the image):\n";
+    int rc=command({"mmls",image});
+    if(rc!=0) return rc;
+    if(offset) {
+        if(offset->empty() || !std::all_of(offset->begin(),offset->end(),[](unsigned char x){return std::isdigit(x);}))
+            throw std::runtime_error("partition offset must be a non-negative sector number");
+        std::cout<<"Filesystem details at sector offset "<<*offset<<":\n";
+        return command({"fsstat","-o",*offset,image});
+    }
+    std::cout<<"Supply a partition start sector to inspect its filesystem, for example:\n"
+             <<"  techbrute filesystem-info "<<image<<" <start-sector>\n";
+    return 0;
+}
+static int structure_rescue(const std::string& image,const std::string& destination,
+                            const std::string& mode,const std::optional<std::string>& offset) {
+    if(geteuid()!=0) throw std::runtime_error("structure-rescue requires root for device and mount verification");
+    if(!exists_cmd("tsk_recover")) throw std::runtime_error("The Sleuth Kit is required (package: sleuthkit)");
+    struct stat is{}, ds{};
+    if(stat(image.c_str(),&is)!=0 || !S_ISREG(is.st_mode))
+        throw std::runtime_error("structure-rescue input must be an existing regular disk image");
+    fs::path dest=destination;
+    if(!fs::exists(dest) || !fs::is_directory(dest))
+        throw std::runtime_error("recovery destination must be an existing directory");
+    if(stat(dest.c_str(),&ds)!=0) throw std::runtime_error("cannot inspect recovery destination");
+    if(is.st_dev==ds.st_dev)
+        throw std::runtime_error("REFUSED: recovery destination must be on a different filesystem from the source image");
+    if(fs::directory_iterator(dest)!=fs::directory_iterator())
+        throw std::runtime_error("REFUSED: recovery destination must be empty; existing files will not be overwritten");
+    if(mode!="deleted" && mode!="allocated" && mode!="all")
+        throw std::runtime_error("mode must be deleted, allocated, or all");
+    if(offset && (offset->empty() || !std::all_of(offset->begin(),offset->end(),[](unsigned char x){return std::isdigit(x); })))
+        throw std::runtime_error("partition offset must be a non-negative sector number");
+    auto inventory=devices();
+    auto imageDevPath=findmnt_source(fs::path(image));
+    auto dstDevPath=findmnt_source(dest);
+    const auto& imageDev=find_device(inventory,imageDevPath);
+    const auto& dstDev=find_device(inventory,dstDevPath);
+    if(root_disk(imageDev,inventory)==root_disk(dstDev,inventory))
+        throw std::runtime_error("REFUSED: recovery destination is on the same physical disk as the source image");
+    auto destHealth=smart_health(dstDev.path);
+    if(destHealth && !*destHealth) {
+        std::cerr<<"This drive has signs of critical damage. We recommend to not save the recovered data to this drive.\n";
+        throw std::runtime_error("destination SMART health check failed");
+    }
+    if(!destHealth) std::cerr<<"WARNING: destination SMART health is unknown.\n";
+    std::vector<std::string> args={"tsk_recover"};
+    if(mode=="allocated") args.push_back("-a");
+    else if(mode=="all") args.push_back("-e");
+    if(offset) { args.push_back("-o"); args.push_back(*offset); }
+    args.push_back(image); args.push_back(dest.string());
+    std::cout<<"Structure-aware recovery using The Sleuth Kit.\n"
+             <<"Mode: "<<mode<<"\nDestination: "<<dest<<"\n"
+             <<"The image is read-only; recovered directory paths and names are preserved when filesystem metadata permits.\n"
+             <<"Type STRUCTURE to begin: ";
+    std::string answer; std::cin>>answer;
+    if(answer!="STRUCTURE") { std::cout<<"Cancelled.\n"; return 1; }
+    return command(args);
+}
+
 static void usage() {
     std::cout<<"techBrute — storage diagnostics and data recovery\n\n"
       <<"Usage:\n  techbrute inventory\n  techbrute health /dev/sdX\n"
@@ -271,6 +338,8 @@ int main(int argc,char** argv) {
         if(cmd=="health" && argc==3) return health(argv[2]);
         if(cmd=="rescue-image" && argc==4) return rescue(argv[2],argv[3]);
         if(cmd=="inspect-image" && argc==3) return inspect_image(argv[2]);
+        if(cmd=="filesystem-info" && (argc==3 || argc==4)) return filesystem_info(argv[2],argc==4?std::optional<std::string>(argv[3]):std::nullopt);
+        if(cmd=="structure-rescue" && argc>=4 && argc<=6) return structure_rescue(argv[2],argv[3],argc>=5?argv[4]:"deleted",argc==6?std::optional<std::string>(argv[5]):std::nullopt);
         if(cmd=="deep-rescue" && argc==4) return deep_rescue(argv[2],argv[3]);
         usage(); return 2;
     } catch(const std::exception& e) { std::cerr<<"techBrute: "<<e.what()<<"\\n"; return 2; }
