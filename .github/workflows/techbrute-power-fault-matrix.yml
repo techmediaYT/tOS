@@ -52,7 +52,7 @@ jobs:
 
       - name: Test universal read-only USB and hwmon discovery
         run: |
-          python3 -m unittest tools/techbrute/tests/techpowerdetector_discovery_test.py -v
+          python3 tools/techbrute/tests/techpowerdetector_discovery_test.py
           python3 tools/techbrute/techpowerdetector_discover.py --json >/tmp/tpd-discovery.json
           python3 -m json.tool /tmp/tpd-discovery.json >/dev/null
 
