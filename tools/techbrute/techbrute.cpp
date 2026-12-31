@@ -242,6 +242,45 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
     return 0;
 }
 
+static int discover_image_partitions(const std::string& imagePath,const std::optional<std::string>& reportPath) {
+    struct stat st{};
+    if(stat(imagePath.c_str(),&st)!=0 || !S_ISREG(st.st_mode))
+        throw std::runtime_error("partition discovery requires an existing regular disk image");
+    if(!exists_cmd("mmls")) throw std::runtime_error("The Sleuth Kit mmls utility is required");
+    int status=0;
+    auto lines=run_capture({"mmls",imagePath},status);
+    if(status!=0) throw std::runtime_error("mmls could not read the image partition table");
+    static const std::regex row(R"(^\s*\d{3}:\s+\d{3}:\d{3}\s+(\d+)\s+(\d+)\s+(\d+)\s+(.+?)\s*$)");
+    struct Part { unsigned long long start,end,length; std::string description; };
+    std::vector<Part> parts;
+    for(const auto& line:lines) {
+        std::smatch m;
+        if(!std::regex_match(line,m,row)) continue;
+        try {
+            Part p{std::stoull(m[1].str()),std::stoull(m[2].str()),std::stoull(m[3].str()),m[4].str()};
+            if(p.length && p.end>=p.start) parts.push_back(std::move(p));
+        } catch(...) { continue; }
+    }
+    std::ostringstream output;
+    output<<"techBrute image partition discovery\nImage: "<<imagePath
+          <<"\nImage bytes: "<<static_cast<unsigned long long>(st.st_size)
+          <<"\n\nPartition\tStart sector\tEnd sector\tLength\tDescription\n";
+    for(size_t i=0;i<parts.size();++i)
+        output<<"par"<<(i+1)<<"\t"<<parts[i].start<<"\t"<<parts[i].end
+              <<"\t"<<parts[i].length<<"\t"<<parts[i].description<<"\n";
+    if(parts.empty()) output<<"No partition rows were recognized. Inspect raw mmls output below.\n";
+    output<<"\nRaw mmls output:\n";
+    for(const auto& line:lines) output<<line<<"\n";
+    std::cout<<output.str();
+    if(reportPath) {
+        fs::path report=*reportPath;
+        if(fs::exists(report)) throw std::runtime_error("refusing to overwrite existing partition discovery report");
+        std::ofstream out(report);
+        if(!out) throw std::runtime_error("cannot create partition discovery report");
+        out<<output.str();
+    }
+    return parts.empty()?3:0;
+}
 static int session_status(const std::string& imagePath) {
     fs::path image=imagePath, map=image; map += ".map";
     fs::path identity=image; identity += ".techbrute-source";
@@ -659,6 +698,7 @@ int main(int argc,char** argv) {
         }
         if(cmd=="resume" && argc==4) return rescue(argv[2],argv[3],true);
         if(cmd=="resume") throw std::runtime_error("usage: sudo techbrute resume /dev/sdX /recovery/path/disk.img (requires the matching .map and .techbrute-source files)");
+        if(cmd=="partition-map" && (argc==3 || argc==4)) return discover_image_partitions(argv[2],argc==4?std::optional<std::string>(argv[3]):std::nullopt);
         if(cmd=="status" && argc==3) return session_status(argv[2]);
         if(cmd=="status") throw std::runtime_error("usage: techbrute status /recovery/path/disk.img");
         if(cmd=="prepare-session" && argc==4) return prepare_session(argv[2],argv[3]);
