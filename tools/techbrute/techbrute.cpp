@@ -1259,7 +1259,9 @@ int main(int argc,char** argv) {
         if(cmd=="--help" || cmd=="-h" || cmd=="help") { usage(); return 0; }
         if(cmd=="-g" || cmd=="--gui") return launch_gui();
         if(cmd=="inventory") return inventory();
-        if(cmd=="port-request" && argc==4) return port_request(argv[2],argv[3]);\n        if(cmd=="port-request") throw std::runtime_error("usage: sudo techbrute port-request 1-2 STATUS|DISABLE_PORT|ENABLE_PORT|RESET_PORT|REENUMERATE");\n        if(cmd=="device-state" && (argc==3 || argc==4)) return device_state(argv[2],argc==4?std::optional<std::string>(argv[3]):std::nullopt);
+        if(cmd=="port-request" && argc==4) return port_request(argv[2],argv[3]);
+        if(cmd=="port-request") throw std::runtime_error("usage: sudo techbrute port-request 1-2 STATUS|DISABLE_PORT|ENABLE_PORT|RESET_PORT|REENUMERATE");
+        if(cmd=="device-state" && (argc==3 || argc==4)) return device_state(argv[2],argc==4?std::optional<std::string>(argv[3]):std::nullopt);
         if(cmd=="device-state") throw std::runtime_error("usage: techbrute device-state /dev/sdX [expected-VID:PID]");
         if(cmd=="scan" && argc==2) { auto ds=devices(); const auto& src=choose_source(ds); return report_device(src.path,std::nullopt); }
         if(cmd=="scan" && argc==3) return report_device(argv[2],std::nullopt);
