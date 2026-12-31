@@ -3,7 +3,7 @@
 # Uses only a disposable image, read-only loop backing, device-mapper and tmpfs.
 set -Eeuo pipefail
 : "${TECHBRUTE_BIN:?set TECHBRUTE_BIN}" "${TEST_OUTPUT:?set TEST_OUTPUT}"
-for t in truncate mkfs.ext4 losetup dmsetup blockdev mount umount findmnt timeout udevadm; do
+for t in truncate mkfs.ext4 losetup dmsetup blockdev mount umount findmnt timeout udevadm python3; do
   command -v "$t" >/dev/null || { echo "missing dependency: $t" >&2; exit 77; }
 done
 [[ -x "$TECHBRUTE_BIN" && $EUID -eq 0 ]] || exit 77
@@ -156,10 +156,13 @@ event_dm="tbrute_event_$$"
 dmsetup create "$event_dm" --table "0 $sectors linear $loop 0"
 event_src="/dev/mapper/$event_dm"
 event_image="$dest/overcurrent.img"
-printf 'RECOVER\n' | env PATH="$fakebin:$PATH" FAKE_DDRESCUE_STARTED="$work/fake-overcurrent-started" TECHBRUTE_TEST_MODE=1 TECHBRUTE_TEST_USB_HARDWARE_ID=0951:1666 TECHBRUTE_TEST_POWER_EVENT="{\"event\":\"POWER_OVERCURRENT\",\"port\":\"test-port\"}" "$TECHBRUTE_BIN" rescue-image "$event_src" "$event_image" >"$TEST_OUTPUT/overcurrent-stop.log" 2>&1 &
+printf 'RECOVER\n' | env PATH="$fakebin:$PATH" FAKE_DDRESCUE_STARTED="$work/fake-overcurrent-started" TECHBRUTE_TEST_MODE=1 TECHBRUTE_TEST_USB_HARDWARE_ID=0951:1666 "$TECHBRUTE_BIN" rescue-image "$event_src" "$event_image" >"$TEST_OUTPUT/overcurrent-stop.log" 2>&1 &
 event_pid=$!
 for _ in $(seq 1 100); do [[ -e "$work/fake-overcurrent-started" ]] && break; sleep 0.05; done
 [[ -e "$work/fake-overcurrent-started" ]] || { cat "$TEST_OUTPUT/overcurrent-stop.log"; echo "FAIL: fake ddrescue did not start for overcurrent test"; exit 1; }
+for _ in $(seq 1 100); do [[ -S /run/techbrute/techpowerdetector.sock ]] && break; sleep 0.02; done
+[[ -S /run/techbrute/techpowerdetector.sock ]] || { echo "FAIL: techBrute did not create its techPowerDetector event socket"; exit 1; }
+python3 -c 'import socket; s=socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM); s.sendto(b"{\"event\":\"POWER_OVERCURRENT\",\"port\":\"test-port\",\"severity\":\"critical\"}", "/run/techbrute/techpowerdetector.sock")'
 set +e
 wait "$event_pid"
 event_rc=$?
