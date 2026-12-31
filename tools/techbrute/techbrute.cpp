@@ -203,6 +203,23 @@ static std::string json_string_field(const std::string& json,const std::string& 
     std::smatch match;
     return std::regex_search(json,match,field) ? match[1].str() : std::string{};
 }
+static void append_monitor_event(const std::string& imagePath,const std::string& message) {
+    if(imagePath.empty()) return;
+    const std::string path=imagePath+".events.log";
+    int fd=open(path.c_str(),O_WRONLY|O_CREAT|O_APPEND|O_CLOEXEC|O_NOFOLLOW,0600);
+    if(fd<0) return;
+    struct stat st{};
+    if(fstat(fd,&st)!=0 || !S_ISREG(st.st_mode)) { close(fd); return; }
+    (void)fchmod(fd,0600);
+    const std::time_t now=std::time(nullptr);
+    std::tm utc{};
+    char stamp[32]{};
+    if(gmtime_r(&now,&utc)) std::strftime(stamp,sizeof(stamp),"%Y-%m-%dT%H:%M:%SZ",&utc);
+    const std::string line=std::string(stamp)+" "+message+"\\n";
+    (void)write(fd,line.data(),line.size());
+    (void)fsync(fd);
+    close(fd);
+}
 static std::string power_event_failure(const std::string& json,const std::string& expectedPort) {
     const auto event=json_string_field(json,"event");
     const auto port=json_string_field(json,"port");
@@ -246,6 +263,8 @@ static int open_power_event_socket() {
 }
 static int command_monitored(const std::vector<std::string>& args,const std::string& sourcePath,const std::string& expectedUsbId,const std::string& usbPortPath,bool testVirtualSource) {
     const std::string usbPortToken=fs::path(usbPortPath).filename().string();
+    const std::string imagePath=args.size()>=5 ? args[4] : std::string{};
+    auto logMonitorEvent=[&](const std::string& message) { append_monitor_event(imagePath,message); };
     const int powerFd=open_power_event_socket();
     if(powerFd<0 && !testVirtualSource) {
         std::cerr<<"CRITICAL: techPowerDetector is unavailable or its event socket is already owned. Electrical safety telemetry is required before imaging.\n";
@@ -267,10 +286,13 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
                         if(!startupFailure.empty()) {
                             close(powerFd);
                             unlink("/run/techbrute/techpowerdetector.sock");
-                            std::cerr<<"CRITICAL: "<<startupFailure<<" Imaging was not started.\\n";
+                            std::cerr<<"CRITICAL: "<<startupFailure<<" Imaging was not started.\n";
                             return 125;
                         }
-                        if(json_string_field(payload,"event")=="MONITOR_READY") ready=true;
+                        if(json_string_field(payload,"event")=="MONITOR_READY") {
+                            ready=true;
+                            logMonitorEvent("MONITOR_READY port="+usbPortToken+" usb_id="+expectedUsbId);
+                        }
                     }
                 }
             }
@@ -311,7 +333,13 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
     auto nextIdentityProbe=nextBlockProbe;
     for(;;) {
         pid_t done=waitpid(pid,&status,WNOHANG);
-        if(done==pid) { if(kmsgFd>=0) close(kmsgFd); if(powerFd>=0) { close(powerFd); unlink("/run/techbrute/techpowerdetector.sock"); } return WIFEXITED(status)?WEXITSTATUS(status):128; }
+        if(done==pid) {
+            const int childStatus=WIFEXITED(status)?WEXITSTATUS(status):128;
+            logMonitorEvent("ddrescue exited status="+std::to_string(childStatus));
+            if(kmsgFd>=0) close(kmsgFd);
+            if(powerFd>=0) { close(powerFd); unlink("/run/techbrute/techpowerdetector.sock"); }
+            return childStatus;
+        }
         if(done<0 && errno!=EINTR) { if(kmsgFd>=0) close(kmsgFd); if(powerFd>=0) { close(powerFd); unlink("/run/techbrute/techpowerdetector.sock"); } return 128; }
         if(powerFd>=0) {
             pollfd pfd{powerFd,POLLIN,0};
