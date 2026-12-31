@@ -260,8 +260,18 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
             pollfd pfd{powerFd,POLLIN,0};
             if(poll(&pfd,1,100)>0 && (pfd.revents&POLLIN)) {
                 char payload[4096]; const ssize_t count=recv(powerFd,payload,sizeof(payload)-1,0);
-                if(count>0) { payload[count]='\0';
-                    if(json_string_field(payload,"event")=="MONITOR_READY" && json_string_field(payload,"port")==usbPortToken) ready=true;
+                if(count>0) {
+                    payload[count]='\0';
+                    if(json_string_field(payload,"port")==usbPortToken) {
+                        const auto startupFailure=power_event_failure(payload,usbPortToken);
+                        if(!startupFailure.empty()) {
+                            close(powerFd);
+                            unlink("/run/techbrute/techpowerdetector.sock");
+                            std::cerr<<"CRITICAL: "<<startupFailure<<" Imaging was not started.\\n";
+                            return 125;
+                        }
+                        if(json_string_field(payload,"event")=="MONITOR_READY") ready=true;
+                    }
                 }
             }
         }
