@@ -40,12 +40,11 @@ data to this drive."
 
 ### Scope and safety boundaries
 
-The current native engine performs raw disk imaging only. It does not write to
-the source, format devices, rewrite partition tables, repair filesystems,
-reconstruct filesystems, carve files, or export individual files. The raw
-image is a preservation artifact for subsequent analysis. A future Structure
-Rescue / Deep Rescue layer can analyze that image read-only and recover
-directory trees or carved files to a separate healthy destination.
+The native engine currently provides raw imaging, read-only image inspection,
+and PhotoRec signature carving into an empty destination on a different
+physical disk. It does not modify the source image during carving. Carving
+usually loses original filenames, directory paths, and metadata. Filesystem
+reconstruction and structure-aware directory recovery remain future work.
 
 ## tOSERK scanner prototype
 
