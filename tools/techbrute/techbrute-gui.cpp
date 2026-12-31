@@ -197,6 +197,12 @@ public:
         auto *scan = new QPushButton("Run detailed diagnostics");
         connect(scan, &QPushButton::clicked, this, &TechBruteWindow::runDiagnostics);
         actionLayout->addWidget(scan);
+        auto *map = new QPushButton("Analyze image partitions");
+        connect(map, &QPushButton::clicked, this, &TechBruteWindow::analyzeImage);
+        actionLayout->addWidget(map);
+        auto *status = new QPushButton("Check saved session status");
+        connect(status, &QPushButton::clicked, this, &TechBruteWindow::checkSession);
+        actionLayout->addWidget(status);
         actionLayout->addStretch();
         progress_ = new QProgressBar;
         progress_->setRange(0,0);
@@ -240,6 +246,7 @@ private:
     QProcess *active_{};
     QString activeMode_;
     bool retryPrompted_ = false;
+    QString lastImagePath_;
 
     void addNav(QVBoxLayout *layout, const QString &name, bool selected=false) {
         auto *b = new QPushButton(name);
@@ -353,6 +360,22 @@ private slots:
         }
         append(QString("Detected %1 physical disk(s).\n").arg(devices_->rowCount()));
         if (devices_->rowCount()==0) append("No physical disks were returned by lsblk. Check permissions and device connectivity.\n");
+    }
+    void analyzeImage() {
+        if (lastImagePath_.isEmpty()) {
+            const QString image = QFileDialog::getOpenFileName(this,"Select an existing disk image",destination_->currentText(),"Disk images (*.img *.dd);;All files (*)");
+            if (image.isEmpty()) return;
+            lastImagePath_=image;
+        }
+        runCommand({"partition-map",lastImagePath_}, "partition-map");
+    }
+    void checkSession() {
+        if (lastImagePath_.isEmpty()) {
+            const QString image = QFileDialog::getOpenFileName(this,"Select a techBrute session image",destination_->currentText(),"Disk images (*.img *.dd);;All files (*)");
+            if (image.isEmpty()) return;
+            lastImagePath_=image;
+        }
+        runCommand({"status",lastImagePath_}, "status");
     }
     void runDiagnostics() {
         const QString dev = selectedDevice();
