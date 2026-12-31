@@ -224,13 +224,20 @@ static int open_power_event_socket() {
     if(fd<0) return -1;
     sockaddr_un address{}; address.sun_family=AF_UNIX;
     if(path.size()>=sizeof(address.sun_path)) { close(fd); errno=ENAMETOOLONG; return -1; }
+    std::error_code ec;
+    fs::create_directories("/run/techbrute",ec);
+    if(ec) { close(fd); return -1; }
     std::strncpy(address.sun_path,path.c_str(),sizeof(address.sun_path)-1);
-    unlink(path.c_str());
     if(bind(fd,reinterpret_cast<sockaddr*>(&address),sizeof(address))!=0) { close(fd); return -1; }
     chmod(path.c_str(),0660);
     return fd;
 }
 static int command_monitored(const std::vector<std::string>& args,const std::string& sourcePath,const std::string& expectedUsbId,const std::string& usbPortPath,bool testVirtualSource) {
+    const int powerFd=open_power_event_socket();
+    if(powerFd<0 && !testVirtualSource) {
+        std::cerr<<"CRITICAL: techPowerDetector is unavailable or its event socket is already owned. Electrical safety telemetry is required before imaging.\n";
+        return 125;
+    }
     pid_t pid=fork();
     if(pid<0) return 127;
     if(pid==0) {
@@ -245,8 +252,6 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
     int status=0;
     const int kmsgFd=open("/dev/kmsg",O_RDONLY|O_NONBLOCK|O_CLOEXEC);
     if(kmsgFd>=0) (void)lseek(kmsgFd,0,SEEK_END);
-    const int powerFd=open_power_event_socket();
-    if(powerFd<0 && !testVirtualSource) std::cerr<<"WARNING: techPowerDetector event socket unavailable; electrical telemetry is not being received.\n";
     const std::string usbPortToken=fs::path(usbPortPath).filename().string();
     bool testEventConsumed=false;
     auto stopForDeviceFailure=[&](const std::string& reason) {
