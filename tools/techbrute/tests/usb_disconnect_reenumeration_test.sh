@@ -45,6 +45,9 @@ sectors=$(blockdev --getsz "$loop")
 dmsetup create "$dm" --table "0 $sectors delay $loop 0 20"
 src="/dev/mapper/$dm"
 echo "[disconnect-test] disposable virtual USB: $src ($sectors sectors)"
+# Exercise the installed CLI state probe against a real Linux block interface (dm test node).
+"$TECHBRUTE_BIN" device-state "$src" >"$TEST_OUTPUT/device-state-responsive.log" 2>&1
+ grep -q "DEVICE DETECTED — STORAGE RESPONDING" "$TEST_OUTPUT/device-state-responsive.log" || { cat "$TEST_OUTPUT/device-state-responsive.log"; echo "FAIL: device-state did not report a responsive block device"; exit 1; }
 udevadm monitor --kernel --udev --subsystem-match=block >"$udev_log" 2>&1 &
 monitor_pid=$!
 sleep 1
