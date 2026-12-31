@@ -42,7 +42,7 @@ umount "$src_mount"
 losetup -d "$loop"; loop=""
 loop=$(losetup --find --show --read-only "$image")
 sectors=$(blockdev --getsz "$loop")
-dmsetup create "$dm" --table "0 $sectors linear $loop 0"
+dmsetup create "$dm" --table "0 $sectors delay $loop 0 20"
 src="/dev/mapper/$dm"
 echo "[disconnect-test] disposable virtual USB: $src ($sectors sectors)"
 udevadm monitor --kernel --udev --subsystem-match=block >"$udev_log" 2>&1 &
@@ -57,6 +57,8 @@ for _ in $(seq 1 100); do
   sleep 0.05
 done
 [[ -s "$dest/recovery.img.map" ]] || { cat "$TEST_OUTPUT/techbrute-interrupted.log"; echo "FAIL: techBrute did not create its mapfile"; exit 1; }
+sleep 0.2
+kill -0 "$rescue_pid" 2>/dev/null || { cat "$TEST_OUTPUT/techbrute-interrupted.log"; echo "FAIL: imaging completed before the disconnect could be injected"; exit 1; }
 # Simulate sudden media failure while techBrute/ddrescue has the device open:
 # suspend I/O, replace the active table with an EIO target, then resume.
 dmsetup suspend "$dm"
