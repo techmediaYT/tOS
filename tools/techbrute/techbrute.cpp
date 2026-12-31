@@ -35,6 +35,10 @@ struct Device {
     std::string tran, fstype, uuid, mounts, size, ro, rm, majmin;
 };
 
+// Forward declarations for diagnostics used by the recovery and monitoring paths.
+static bool exists_cmd(const char* name);
+static std::optional<bool> smart_health(const std::string& dev);
+
 static std::string trim(std::string s) {
     auto a=s.find_first_not_of(" \t\r\n");
     if(a==std::string::npos) return {};
