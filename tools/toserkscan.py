@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""Read-only tOS installation integrity assessor for the tOSERK prototype.
+
+This tool does not mount, repair, modify, or erase installations. The caller
+must provide already-mounted candidate roots and an independently trusted
+public key embedded in the tOSERK image.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+MANIFEST_REL = Path("usr/lib/tos/integrity.manifest.json")
+SIGNATURE_REL = Path("usr/lib/tos/integrity.manifest.sig")
+MARKER_REL = Path("etc/tos-release")
+DEFAULT_PUBLIC_KEY = Path("/usr/share/toserkscan/trust/tos-release.pub.pem")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+@dataclass
+class Check:
+    name: str
+    status: str
+    detail: str
+
+
+@dataclass
+class Assessment:
+    root: str
+    installation_id: str | None
+    status: str
+    checks: list[Check] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        result = asdict(self)
+        return result
+
+
+def _read_installation_id(root: Path) -> str | None:
+    marker = root / MARKER_REL
+    if not marker.is_file() or marker.is_symlink():
+        return None
+    for line in marker.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith("ID="):
+            value = line.partition("=")[2].strip().strip('"').strip("'")
+            if value.lower() in {"tos", "techos", "techoperatingsystem"}:
+                return value
+    return None
+
+
+def _verify_signature(manifest: Path, signature: Path, public_key: Path) -> tuple[bool, str]:
+    if not public_key.is_file():
+        return False, f"trusted public key not found: {public_key}"
+    if not signature.is_file():
+        return False, "detached manifest signature is missing"
+    try:
+        proc = subprocess.run(
+            ["openssl", "dgst", "-sha256", "-verify", str(public_key),
+             "-signature", str(signature), str(manifest)],
+            check=False, capture_output=True, text=True, timeout=15,
+        )
+    except FileNotFoundError:
+        return False, "OpenSSL is unavailable; signature could not be verified"
+    except subprocess.TimeoutExpired:
+        return False, "signature verification timed out"
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "signature rejected").strip()
+        return False, detail
+    return True, "manifest signature verified"
+
+
+def _safe_manifest_path(relative: str) -> Path | None:
+    candidate = Path(relative)
+    if candidate.is_absolute() or not relative or any(part in {"", ".", ".."} for part in candidate.parts):
+        return None
+    return candidate
+
+
+def assess(root_value: str | Path, public_key_value: str | Path) -> Assessment | None:
+    root = Path(root_value).resolve()
+    installation_id = _read_installation_id(root)
+    if installation_id is None:
+        return None
+
+    result = Assessment(str(root), installation_id, "critical")
+    manifest = root / MANIFEST_REL
+    signature = root / SIGNATURE_REL
+    key = Path(public_key_value)
+
+    if not manifest.is_file() or manifest.is_symlink():
+        result.checks.append(Check("manifest", "critical", "integrity manifest is missing or unsafe"))
+        return result
+
+    verified, detail = _verify_signature(manifest, signature, key)
+    if not verified:
+        result.checks.append(Check("manifest_signature", "critical", detail))
+        return result
+    result.checks.append(Check("manifest_signature", "ok", detail))
+
+    try:
+        document = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        result.checks.append(Check("manifest_format", "critical", f"cannot parse manifest: {exc}"))
+        return result
+
+    if not isinstance(document, dict) or document.get("format") != 1:
+        result.checks.append(Check("manifest_format", "critical", "unsupported manifest format"))
+        return result
+    entries = document.get("files")
+    if not isinstance(entries, list) or not entries:
+        result.checks.append(Check("manifest_format", "critical", "manifest has no file entries"))
+        return result
+
+    critical_failures = 0
+    degraded_failures = 0
+    seen: set[str] = set()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            result.checks.append(Check("manifest_entry", "critical", "malformed file entry"))
+            critical_failures += 1
+            continue
+        rel_text = entry.get("path")
+        expected = entry.get("sha256")
+        critical = entry.get("critical", True)
+        if (not isinstance(rel_text, str) or _safe_manifest_path(rel_text) is None
+                or not isinstance(expected, str) or not SHA256_RE.fullmatch(expected)
+                or not isinstance(critical, bool) or rel_text in seen):
+            result.checks.append(Check("manifest_entry", "critical", "invalid or duplicate file entry"))
+            critical_failures += 1
+            continue
+        seen.add(rel_text)
+        rel = _safe_manifest_path(rel_text)
+        assert rel is not None
+        target = root / rel
+        # Reject symlinks at every path component; do not follow a manifest
+        # outside the candidate installation.
+        cursor = root
+        unsafe = False
+        for part in rel.parts:
+            cursor = cursor / part
+            if cursor.is_symlink():
+                unsafe = True
+                break
+        if unsafe or not target.is_file():
+            state = "critical" if critical else "degraded"
+            result.checks.append(Check(rel_text, state, "file is missing or is a symlink"))
+        else:
+            digest = hashlib.sha256()
+            try:
+                with target.open("rb") as stream:
+                    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                        digest.update(chunk)
+                matches = digest.hexdigest() == expected
+            except OSError as exc:
+                matches = False
+                detail = f"cannot read file: {exc}"
+            else:
+                detail = "SHA-256 matches signed manifest" if matches else "SHA-256 mismatch"
+            if matches:
+                result.checks.append(Check(rel_text, "ok", detail))
+            else:
+                state = "critical" if critical else "degraded"
+                result.checks.append(Check(rel_text, state, detail))
+
+        if result.checks[-1].status == "critical":
+            critical_failures += 1
+        elif result.checks[-1].status == "degraded":
+            degraded_failures += 1
+
+    if critical_failures:
+        result.status = "critical"
+    elif degraded_failures:
+        result.status = "degraded"
+    else:
+        result.status = "healthy"
+    return result
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Read-only tOSERK installation assessment (prototype)."
+    )
+    parser.add_argument("--root", action="append", default=[], metavar="PATH",
+                        help="already-mounted candidate tOS root; may be repeated")
+    parser.add_argument("--public-key", default=str(DEFAULT_PUBLIC_KEY),
+                        help="trusted tOS release public key from the tOSERK image")
+    parser.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    args = parser.parse_args(argv)
+
+    if not args.root:
+        parser.error("provide at least one already-mounted candidate with --root")
+
+    assessments: list[Assessment] = []
+    for value in args.root:
+        assessment = assess(value, args.public_key)
+        if assessment is not None:
+            assessments.append(assessment)
+
+    if args.json:
+        print(json.dumps([item.to_dict() for item in assessments], indent=2))
+    elif not assessments:
+        print("No tOS installations found in the supplied roots.")
+    else:
+        for item in assessments:
+            print(f"{item.root}: {item.status.upper()} ({item.installation_id})")
+            for check in item.checks:
+                print(f"  [{check.status.upper()}] {check.name}: {check.detail}")
+
+    if not assessments:
+        return 2
+    if any(item.status == "critical" for item in assessments):
+        return 3
+    if any(item.status == "degraded" for item in assessments):
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
