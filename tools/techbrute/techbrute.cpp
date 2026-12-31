@@ -280,6 +280,27 @@ static int device_state(const std::string& blockPath,const std::optional<std::st
     }
     return 0;
 }
+static bool exists_cmd(const char* name) {
+    const char* path=getenv("PATH");
+    if(!path) return false;
+    std::stringstream ss(path);
+    std::string dir;
+    while(std::getline(ss,dir,':')) if(access((dir+"/"+name).c_str(),X_OK)==0) return true;
+    return false;
+}
+static std::optional<bool> smart_health(const std::string& dev) {
+    if(!exists_cmd("smartctl")) return std::nullopt;
+    int status=0;
+    auto lines=run_capture({"smartctl","-j","-H",dev},status);
+    std::string json;
+    for(const auto& line:lines) json+=line;
+    if(status & 0x08) return false;
+    if(status & 0x07) return std::nullopt;
+    std::smatch match;
+    static const std::regex passed(R"("smart_status"\s*:\s*\{[^}]*"passed"\s*:\s*(true|false))");
+    if(std::regex_search(json,match,passed)) return match[1].str()=="true";
+    return std::nullopt;
+}
 static int inventory() {
     auto ds=devices();
     std::cout<<"NAME\tTYPE\tSIZE\tMODEL\tTRANSPORT\tRO\tRM\tFILESYSTEM\tMOUNTPOINTS\n";
