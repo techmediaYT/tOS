@@ -268,7 +268,9 @@ int main(int argc,char** argv) {
         if(cmd=="--help" || cmd=="-h" || cmd=="help") { usage(); return 0; }
         if(cmd=="inventory") return inventory();
         if(cmd=="health" && argc==3) return health(argv[2]);
-        if(cmd=="rescue-image" && argc==4) return rescue(argv[2],argv[3]);\n        if(cmd=="inspect-image" && argc==3) return inspect_image(argv[2]);\n        if(cmd=="deep-rescue" && argc==4) return deep_rescue(argv[2],argv[3]);
+        if(cmd=="rescue-image" && argc==4) return rescue(argv[2],argv[3]);
+        if(cmd=="inspect-image" && argc==3) return inspect_image(argv[2]);
+        if(cmd=="deep-rescue" && argc==4) return deep_rescue(argv[2],argv[3]);
         usage(); return 2;
-    } catch(const std::exception& e) { std::cerr<<"techBrute: "<<e.what()<<"\n"; return 2; }
+    } catch(const std::exception& e) { std::cerr<<"techBrute: "<<e.what()<<"\\n"; return 2; }
 }
