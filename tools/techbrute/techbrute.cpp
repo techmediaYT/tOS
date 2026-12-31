@@ -12,6 +12,7 @@
 #include <iostream>
 #include <map>
 #include <optional>
+#include <regex>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -126,10 +127,16 @@ static bool exists_cmd(const char* name) {
 }
 static std::optional<bool> smart_health(const std::string& dev) {
     if(!exists_cmd("smartctl")) return std::nullopt;
-    int st=0; auto lines=run_capture({"smartctl","-H",dev},st);
-    std::string all; for(auto& l:lines) all+=l;
-    if(all.find("PASSED")!=std::string::npos || all.find("OK")!=std::string::npos) return true;
-    if(all.find("FAILED")!=std::string::npos || all.find("failing")!=std::string::npos) return false;
+    int st=0;
+    auto lines=run_capture({"smartctl","-j","-H",dev},st);
+    std::string json; for(const auto& line:lines) json+=line;
+    // smartctl exit bits 0-2 indicate command/open/communication errors;
+    // bit 3 indicates failing SMART health. Higher bits are warnings.
+    if(st & 0x08) return false;
+    if(st & 0x07) return std::nullopt;
+    std::smatch match;
+    static const std::regex passed(R"("smart_status"\s*:\s*\{[^}]*"passed"\s*:\s*(true|false))");
+    if(std::regex_search(json,match,passed)) return match[1].str()=="true";
     return std::nullopt;
 }
 static int inventory() {
@@ -398,10 +405,28 @@ static void print_device_diagnostics(std::ostream& out,const Device& source,cons
         }
         if(!matched) out<<"No matching current-boot kernel messages found (or access unavailable).\n";
     } else out<<"journalctl unavailable\n";
-    out<<"\n--- partition inventory ---\n";
-    for(const auto& d:ds) if(d.type=="part" && root_disk(d,ds)==physical.majmin)
+    out<<"\n--- partition inventory and storage layers ---\n";
+    bool hasLuks=false, hasLvm=false;
+    for(const auto& d:ds) if(d.type=="part" && root_disk(d,ds)==physical.majmin) {
         out<<d.path<<" size="<<human_size(d.size)<<" fstype="<<d.fstype
            <<" uuid="<<d.uuid<<" maj:min="<<d.majmin<<" mounts="<<d.mounts<<"\n";
+        std::string fsType=d.fstype;
+        std::transform(fsType.begin(),fsType.end(),fsType.begin(),[](unsigned char ch){return (char)std::tolower(ch);});
+        if(fsType=="crypto_luks") { hasLuks=true; out<<"  DETECTED: LUKS encrypted container; do not run filesystem recovery on this layer.\n"; }
+        if(fsType=="lvm2_member") { hasLvm=true; out<<"  DETECTED: LVM physical volume; inspect volume-group/logical-volume metadata before filesystem recovery.\n"; }
+        if(fsType.empty() && exists_cmd("blkid")) {
+            int probeStatus=0;
+            auto probe=run_capture({"blkid","-p","-o","value","-s","TYPE",d.path},probeStatus);
+            if(probeStatus==0 && !probe.empty()) {
+                auto detected=trim(probe.front());
+                if(detected=="crypto_LUKS") { hasLuks=true; out<<"  DETECTED by read-only blkid probe: LUKS encrypted container.\n"; }
+                if(detected=="LVM2_member") { hasLvm=true; out<<"  DETECTED by read-only blkid probe: LVM physical volume.\n"; }
+            }
+        }
+    }
+    out<<"Storage-layer summary: LUKS="<<(hasLuks?"present":"not detected")
+       <<", LVM="<<(hasLvm?"present":"not detected")
+       <<". Absence of a signature is not proof that no such layer exists.\n";
     out<<"\nSafety note: identity/capacity metadata is diagnostic, not proof of genuine capacity. "
           "No destructive capacity test is run against the source device.\n";
 }
