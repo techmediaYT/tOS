@@ -1049,13 +1049,18 @@ static int interactive() {
     std::cout<<"Recovery destination root [ /recovery ]: ";
     std::getline(std::cin>>std::ws,root);
     if(root.empty()) root="/recovery";
+    return recover_automatic(src.path,root);
+}
+static int recover_automatic(const std::string& sourcePath,const std::string& root) {
+    auto ds=devices();
+    const auto& src=find_device(ds,sourcePath);
+    if(src.type!="disk") throw std::runtime_error("recover currently expects a whole physical disk; use scan for partition-level diagnostics");
     int prep=prepare_session(src.path,root);
     if(prep!=0) return prep;
     std::time_t now=std::time(nullptr); std::tm local{};
     if(!localtime_r(&now,&local)) throw std::runtime_error("cannot determine local date");
     char date[16]{}; std::strftime(date,sizeof(date),"%Y-%m-%d",&local);
     fs::path image=fs::path(root)/"techBrute"/date/"dev"/src.name/"Images"/(src.name+".img");
-    std::cout<<"\nImage will be saved to "<<image<<"\n";
     int imageStatus=rescue(src.path,image.string());
     if(imageStatus!=0) return imageStatus;
     fs::path session=image.parent_path().parent_path();
@@ -1081,8 +1086,9 @@ static int recover_automatic(const std::string& sourcePath,const std::string& ro
     fs::path partitionReport=session/"Reports"/"ImagePartitionMap.txt";
     std::cout<<"Imaging completed. Discovering partition offsets from the image...\n";
     int mapStatus=discover_image_partitions(image.string(),partitionReport.string());
-    if(mapStatus!=0) std::cerr<<"Partition discovery did not identify a supported partition table; preserve the image and mapfile.\n";
-    return mapStatus;
+    if(mapStatus!=0) std::cerr<<"Partition discovery did not identify a supported partition table; attempting whole-image recovery methods.\n";
+    const int recoveryStatus=run_full_recovery_methods(image.string(),session);
+    return recoveryStatus!=0 ? recoveryStatus : mapStatus;
 }
 static int launch_gui() {
     if(!exists_cmd("techbrute-gui"))
