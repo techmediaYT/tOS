@@ -10,7 +10,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install build tools and recovery backends
-        run: sudo apt-get update && sudo apt-get install -y cmake g++ qt6-base-dev qt6-wayland-dev qt6-wayland-private-dev qt6-base-private-dev sleuthkit gddrescue testdisk smartmontools util-linux dmsetup libwayland-bin
+        run: sudo apt-get update && sudo apt-get install -y cmake g++ qt6-base-dev qt6-wayland-dev qt6-wayland-private-dev qt6-base-private-dev sleuthkit gddrescue testdisk smartmontools util-linux dmsetup libwayland-bin e2fsprogs python3
+      - name: Check out the actual tDE Linux repository
+        uses: actions/checkout@v4
+        with:
+          repository: techmediaYT/techDesktopEnvironment
+          ref: main
+          path: tde-reference
       - name: Configure
         run: cmake -S tools/techbrute -B build/techbrute -DCMAKE_BUILD_TYPE=Release
       - name: Build
@@ -39,6 +45,9 @@ jobs:
       - name: Simulate a failing USB and show techBrute CLI output
         run: |
           sudo env TECHBRUTE_BIN="$GITHUB_WORKSPACE/build/techbrute/techbrute" bash -x tools/techbrute/tests/failing_usb_loop_test.sh
+      - name: Recover and hash-compare the actual tDE repository on a damaged DT106
+        run: |
+          sudo env TECHBRUTE_BIN="$GITHUB_WORKSPACE/build/techbrute/techbrute" TDE_REPO="$GITHUB_WORKSPACE/tde-reference" bash -x tools/techbrute/tests/tde_repository_recovery_test.sh
       - name: Render actual Qt interface preview
         env:
           QT_QPA_PLATFORM: offscreen
