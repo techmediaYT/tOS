@@ -43,6 +43,7 @@ jobs:
           python3 tools/techbrute/tests/techbrute_tpd_termination_test.py
           cmake --build build/techbrute --target techpowerdetector-exit-notify --parallel 2
           test -x build/techbrute/techpowerdetector-exit-notify
+          sudo python3 tools/techbrute/tests/techbrute_tpd_live_termination_test.py 2>&1 | tee power-fault-matrix-report/tpd-live-termination.log
 
       - name: Compile isolated tPD sensor evaluator test
         run: |
