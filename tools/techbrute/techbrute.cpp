@@ -284,6 +284,7 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
                     if(json_string_field(payload,"port")==usbPortToken) {
                         const auto startupFailure=power_event_failure(payload,usbPortToken);
                         if(!startupFailure.empty()) {
+                            logMonitorEvent("STARTUP_FAULT "+startupFailure);
                             close(powerFd);
                             unlink("/run/techbrute/techpowerdetector.sock");
                             std::cerr<<"CRITICAL: "<<startupFailure<<" Imaging was not started.\n";
@@ -297,7 +298,7 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
                 }
             }
         }
-        if(!ready) { close(powerFd); unlink("/run/techbrute/techpowerdetector.sock"); std::cerr<<"CRITICAL: techPowerDetector did not report MONITOR_READY for USB port "<<usbPortToken<<". Imaging was not started.\n"; return 125; }
+        if(!ready) { logMonitorEvent("STARTUP_ABORT techPowerDetector MONITOR_READY timeout port="+usbPortToken); close(powerFd); unlink("/run/techbrute/techpowerdetector.sock"); std::cerr<<"CRITICAL: techPowerDetector did not report MONITOR_READY for USB port "<<usbPortToken<<". Imaging was not started.\n"; return 125; }
         lastPowerHeartbeat=std::chrono::steady_clock::now();
     }
     pid_t pid=fork();
