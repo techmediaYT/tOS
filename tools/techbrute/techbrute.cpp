@@ -99,7 +99,7 @@ static const Device& find_device(const std::vector<Device>& ds,const std::string
     for(const auto& d:ds) if(d.path==p || (!ec && d.path==canonical) || d.name==requested.filename().string()) return d;
     throw std::runtime_error("device not found in lsblk inventory: "+p);
 }
-static std::string root_disk(const Device& d,const std::vector<Device>& ds) {
+static const Device& physical_device(const Device& d,const std::vector<Device>& ds) {
     const Device* cur=&d; int hops=0;
     while(!cur->pkname.empty() && hops++<16) {
         auto it=std::find_if(ds.begin(),ds.end(),[&](const Device& x){return x.name==cur->pkname;});
@@ -108,7 +108,10 @@ static std::string root_disk(const Device& d,const std::vector<Device>& ds) {
     }
     if(hops>=16 || (cur->type!="disk" && cur->type!="mpath"))
         throw std::runtime_error("cannot safely resolve a physical disk for "+d.path);
-    return cur->majmin;
+    return *cur;
+}
+static std::string root_disk(const Device& d,const std::vector<Device>& ds) {
+    return physical_device(d,ds).majmin;
 }
 static int command(const std::vector<std::string>& args) {
     pid_t pid=fork(); if(pid<0) return 127;
@@ -175,7 +178,7 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath) {
         if(root_disk(d,ds)==srcRoot && !d.mounts.empty())
             throw std::runtime_error("REFUSED: source disk or one of its partitions is mounted/in use ("+d.path+"). Boot tOS Live/tOSERK and retry with the source unmounted.");
     }
-    auto dh=smart_health(destDev.path);
+    auto dh=smart_health(physical_device(destDev,ds).path);
     if(dh && !*dh) {
         std::cerr<<"CRITICAL WARNING: This drive has signs of critical damage. We recommend to not save the recovered data to this drive.\n";
         throw std::runtime_error("destination SMART health check failed; recovery refused");
@@ -186,7 +189,7 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath) {
     unsigned long long required=0; try { required=std::stoull(src.size); } catch(...) { throw std::runtime_error("cannot determine source capacity"); }
     std::cout<<"Destination available: "<<human_size(std::to_string(space.available))<<".\n";
     if(space.available<required) throw std::runtime_error("destination does not have enough free space for a full raw image");
-    auto sh=smart_health(src.path);
+    auto sh=smart_health(physical_device(src,ds).path);
     if(sh && !*sh) std::cerr<<"WARNING: source SMART health reports failure. Minimize power cycles; imaging will use a low-stress first pass.\n";
     else if(!sh) std::cerr<<"Source SMART health is unknown or unsupported.\n";
     std::cout<<"Source: "<<src.path<<" ("<<human_size(src.size)<<")\nImage: "<<out<<"\nMap: "<<map<<"\n";
@@ -196,11 +199,11 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath) {
     int rc=command({"ddrescue","--force","--no-scrape",src.path,out.string(),map.string()});
     if(rc!=0) { std::cerr<<"Initial pass stopped with status "<<rc<<". Re-run the same command to resume from the mapfile.\n"; return rc; }
     std::cout<<"Initial pass complete. The mapfile is retained for resumable follow-up.\n";
-    auto after=smart_health(src.path);
+    auto after=smart_health(physical_device(src,ds).path);
     if(after && !*after) std::cerr<<"WARNING: source health is failing after the first pass. Consider stopping rather than retrying.\n";
     std::cout<<"Run the retry phase now? It can stress failing media. Type RETRY to continue: "; answer.clear(); std::cin>>answer;
     if(answer=="RETRY") {
-        auto beforeRetry=smart_health(src.path);
+        auto beforeRetry=smart_health(physical_device(src,ds).path);
         if(beforeRetry && !*beforeRetry) { std::cerr<<"Retry cancelled: source SMART health is failing. Preserve the current image and mapfile.\n"; return 3; }
         int rr=command({"ddrescue","--direct","--force","--retry-passes=3",src.path,out.string(),map.string()});
         if(rr!=0) { std::cerr<<"Retry phase stopped with status "<<rr<<"; rerun to resume.\n"; return rr; }
@@ -247,7 +250,7 @@ static int deep_rescue(const std::string& image,const std::string& destination) 
     const auto& d=find_device(inventory,dstDev);
     if(root_disk(imageDev,inventory)==root_disk(d,inventory))
         throw std::runtime_error("REFUSED: carving destination is on the same physical disk as the source image");
-    auto destHealth=smart_health(d.path);
+    auto destHealth=smart_health(physical_device(d,inventory).path);
     if(destHealth && !*destHealth) {
         std::cerr<<"This drive has signs of critical damage. We recommend to not save the recovered data to this drive.\\n";
         throw std::runtime_error("destination SMART health check failed");
@@ -306,7 +309,7 @@ static int structure_rescue(const std::string& image,const std::string& destinat
     const auto& dstDev=find_device(inventory,dstDevPath);
     if(root_disk(imageDev,inventory)==root_disk(dstDev,inventory))
         throw std::runtime_error("REFUSED: recovery destination is on the same physical disk as the source image");
-    auto destHealth=smart_health(dstDev.path);
+    auto destHealth=smart_health(physical_device(dstDev,inventory).path);
     if(destHealth && !*destHealth) {
         std::cerr<<"This drive has signs of critical damage. We recommend to not save the recovered data to this drive.\n";
         throw std::runtime_error("destination SMART health check failed");
