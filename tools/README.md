@@ -19,6 +19,8 @@ cmake --build build/techbrute --parallel
 ```sh
 techbrute inventory
 techbrute health /dev/sdX
+techbrute report /dev/sdX /mnt/recovery/device-report.txt
+sudo techbrute prepare-session /dev/sdX /recovery
 sudo techbrute rescue-image /dev/sdX /mnt/recovery/disk.img
 techbrute inspect-image /mnt/recovery/disk.img
 sudo techbrute filesystem-info /mnt/recovery/disk.img
@@ -26,6 +28,18 @@ sudo techbrute filesystem-info /mnt/recovery/disk.img PARTITION_START_SECTOR
 sudo techbrute structure-rescue /mnt/recovery/disk.img /mnt/healthy-empty-drive/recovered deleted PARTITION_START_SECTOR
 sudo techbrute deep-rescue /mnt/recovery/disk.img /mnt/healthy-empty-drive/carved
 ```
+
+### Dated sessions and advanced detection
+
+Prepare a dated, per-device session on a separate healthy recovery disk:
+
+```sh
+sudo techbrute prepare-session /dev/sdX /recovery
+```
+
+This creates `/recovery/techBrute/YYYY-MM-DD/dev/sdX/` with `Images/`, `Logs/`, `Reports/`, and sequential `par1/`, `par2/` directories (each containing `Detection.txt`, `Structure/`, and `Deep/`). `Reports/DeviceReport.txt`, `Reports/PartitionMap.txt`, and `Logs/Detection.txt` record detected identity, SMART, udev properties, USB topology/speed where available, sysfs metadata, current-boot kernel messages, and partition mapping. Existing files are never overwritten.
+
+Run a standalone diagnostic report with `techbrute report /dev/sdX [report.txt]`. Detection is best-effort: missing permissions/tools are reported as unavailable. Metadata anomalies are not proof of counterfeit capacity; techBrute deliberately does not run destructive capacity tests on the source.
 
 ### Recovery workflow
 
