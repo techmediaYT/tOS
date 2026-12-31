@@ -307,8 +307,7 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
     std::cout<<"Initial pass complete. The mapfile is retained for resumable follow-up.\n";
     auto after=testVirtualSource ? std::optional<bool>{} : smart_health(physical_device(src,ds).path);
     if(after && !*after) std::cerr<<"WARNING: source health is failing after the first pass. Consider stopping rather than retrying.\n";
-    if(resumeExisting) { std::cout<<"Resume pass completed. Retry/scraping remains a separate explicit operation.\\n"; return 0; }
-    std::cout<<"Run the retry phase now? It can stress failing media. Type RETRY to continue: "; answer.clear(); std::cin>>answer;
+    std::cout<<"Run the retry phase now? It can stress failing media. Type RETRY to run three ddrescue retry passes: "; answer.clear(); std::cin>>answer;
     if(answer=="RETRY") {
         auto beforeRetry=testVirtualSource ? std::optional<bool>{} : smart_health(physical_device(src,ds).path);
         if(beforeRetry && !*beforeRetry) { std::cerr<<"Retry cancelled: source SMART health is failing. Preserve the current image and mapfile.\n"; return 3; }
