@@ -159,7 +159,7 @@ static std::string findmnt_source(const fs::path& path) {
     if(st || lines.empty()) throw std::runtime_error("cannot identify destination filesystem with findmnt");
     return trim(lines.front());
 }
-static int rescue(const std::string& sourcePath,const std::string& imagePath) {
+static int rescue(const std::string& sourcePath,const std::string& imagePath,bool resumeExisting=false) {
     if(geteuid()!=0) throw std::runtime_error("imaging requires root; run from trusted tOS Live/tOSERK");
     if(!exists_cmd("ddrescue")) throw std::runtime_error("GNU ddrescue is required (package: gddrescue)");
     auto ds=devices(); const auto& src=find_device(ds,sourcePath);
@@ -169,9 +169,27 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath) {
     if(out.empty() || out.filename().empty()) throw std::runtime_error("image output must be a file path");
     fs::path parent=out.parent_path(); if(parent.empty()) parent=".";
     if(!fs::exists(parent) || !fs::is_directory(parent)) throw std::runtime_error("destination directory does not exist");
-    if(fs::exists(out)) throw std::runtime_error("refusing to overwrite an existing image; choose a new path");
     fs::path map=out; map += ".map";
-    if(fs::exists(map)) throw std::runtime_error("refusing to overwrite an existing mapfile");
+    fs::path identity=out; identity += ".techbrute-source";
+    if(resumeExisting) {
+        if(!fs::is_regular_file(out) || !fs::is_regular_file(map) || !fs::is_regular_file(identity))
+            throw std::runtime_error("resume requires the existing image, ddrescue mapfile, and .techbrute-source identity record");
+        std::map<std::string,std::string> saved;
+        std::ifstream meta(identity); std::string line;
+        while(std::getline(meta,line)) { auto pos=line.find('='); if(pos!=std::string::npos) saved[line.substr(0,pos)]=line.substr(pos+1); }
+        const auto& physical=physical_device(src,ds);
+        auto same=[&](const std::string& key,const std::string& now){return saved.count(key) && saved[key]==now;};
+        if(!same("size",physical.size) ||
+           ((!physical.serial.empty() || !physical.wwn.empty()) &&
+            !(same("serial",physical.serial) || same("wwn",physical.wwn))) ||
+           ((physical.serial.empty() && physical.wwn.empty()) &&
+            (!same("model",physical.model) || !same("vendor",physical.vendor))))
+            throw std::runtime_error("REFUSED: source identity does not match the device recorded when this image was created");
+        std::cout<<"Verified source identity against saved image metadata. Resuming existing ddrescue map.\\n";
+    } else {
+        if(fs::exists(out) || fs::exists(map) || fs::exists(identity))
+            throw std::runtime_error("refusing to overwrite an existing image, mapfile, or source identity record");
+    }
     struct stat ss{}, ps{};
     if(stat(src.path.c_str(),&ss)!=0 || stat(parent.c_str(),&ps)!=0) throw std::runtime_error("cannot stat source or destination");
     if(!S_ISBLK(ss.st_mode)) throw std::runtime_error("source is not a block device");
@@ -196,7 +214,8 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath) {
     if(ec) throw std::runtime_error("cannot determine destination free space");
     unsigned long long required=0; try { required=std::stoull(src.size); } catch(...) { throw std::runtime_error("cannot determine source capacity"); }
     std::cout<<"Destination available: "<<human_size(std::to_string(space.available))<<".\n";
-    if(space.available<required) throw std::runtime_error("destination does not have enough free space for a full raw image");
+    if(!resumeExisting && space.available<required) throw std::runtime_error("destination does not have enough free space for a full raw image");
+    if(resumeExisting && space.available==0) throw std::runtime_error("destination has no free space to continue imaging");
     auto sh=smart_health(physical_device(src,ds).path);
     if(sh && !*sh) std::cerr<<"WARNING: source SMART health reports failure. Minimize power cycles; imaging will use a low-stress first pass.\n";
     else if(!sh) std::cerr<<"Source SMART health is unknown or unsupported.\n";
@@ -209,6 +228,7 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath) {
     std::cout<<"Initial pass complete. The mapfile is retained for resumable follow-up.\n";
     auto after=smart_health(physical_device(src,ds).path);
     if(after && !*after) std::cerr<<"WARNING: source health is failing after the first pass. Consider stopping rather than retrying.\n";
+    if(resumeExisting) { std::cout<<"Resume pass completed. Retry/scraping remains a separate explicit operation.\\n"; return 0; }
     std::cout<<"Run the retry phase now? It can stress failing media. Type RETRY to continue: "; answer.clear(); std::cin>>answer;
     if(answer=="RETRY") {
         auto beforeRetry=smart_health(physical_device(src,ds).path);
@@ -619,7 +639,8 @@ int main(int argc,char** argv) {
             if(argc==2) { auto ds=devices(); const auto& src=choose_source(ds); return recover_automatic(src.path,argc==4?argv[3]:"/recovery"); }
             return recover_automatic(argv[2],argc==4?argv[3]:"/recovery");
         }
-        if(cmd=="resume") throw std::runtime_error("resume discovery is not implemented yet; use rescue-image with the original source, image, and .map paths");
+        if(cmd=="resume" && argc==4) return rescue(argv[2],argv[3],true);
+        if(cmd=="resume") throw std::runtime_error("usage: sudo techbrute resume /dev/sdX /recovery/path/disk.img (requires the matching .map and .techbrute-source files)");
         if(cmd=="status") throw std::runtime_error("session status discovery is not implemented yet");
         if(cmd=="prepare-session" && argc==4) return prepare_session(argv[2],argv[3]);
         if(cmd=="health" && argc==3) return health(argv[2]);
