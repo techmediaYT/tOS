@@ -10,7 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install build tools and recovery backends
-        run: sudo apt-get update && sudo apt-get install -y cmake g++ qt6-base-dev qt6-wayland-dev qt6-wayland-private-dev qt6-base-private-dev sleuthkit gddrescue testdisk smartmontools util-linux dmsetup
+        run: sudo apt-get update && sudo apt-get install -y cmake g++ qt6-base-dev qt6-wayland-dev qt6-wayland-private-dev qt6-base-private-dev sleuthkit gddrescue testdisk smartmontools util-linux dmsetup libwayland-bin
       - name: Configure
         run: cmake -S tools/techbrute -B build/techbrute -DCMAKE_BUILD_TYPE=Release
       - name: Build
