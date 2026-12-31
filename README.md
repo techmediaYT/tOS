@@ -21,6 +21,12 @@ cmake -S tools/techbrute -B build/techbrute -DCMAKE_BUILD_TYPE=Release
 cmake --build build/techbrute --parallel
 sudo cmake --install build/techbrute
 
+# Configure techPowerDetector ONLY when the board exposes calibrated per-port sensors.
+sudo install -Dm644 /usr/local/etc/techpowerdetector.conf.example /etc/techpowerdetector.conf
+sudoedit /etc/techpowerdetector.conf
+sudo systemctl daemon-reload
+sudo systemctl enable --now techpowerdetector.service
+
 # Launch the graphical workspace (when Qt 6 Widgets is installed)
 sudo techBrute -g
 ```
