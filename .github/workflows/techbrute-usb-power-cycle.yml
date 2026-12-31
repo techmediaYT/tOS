@@ -43,6 +43,9 @@ jobs:
           grep -Fq 'no [port X-Y] sensor sections configured' /tmp/techpowerdetector-config.log
           cat /tmp/techpowerdetector-config.log
 
+      - name: Validate power-cycle test script
+        run: bash -n tools/techbrute/tests/usb_power_cycle_recovery_test.sh
+
       - name: Run USB power-cycle and recovery simulation
         run: |
           mkdir -p "$GITHUB_WORKSPACE/techbrute-usb-power-cycle-report"
