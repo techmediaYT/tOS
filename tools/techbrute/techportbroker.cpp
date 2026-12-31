@@ -66,6 +66,7 @@ static std::string process_request(const std::string& msg,uid_t uid,
            value=="SENSOR_FAULT"||value=="TELEMETRY_LOST") {
             faults[port]=value;
             if(!save_faults(faults)) return "ERROR could not persist safety fault; control remains denied";
+            if(!save_faults(faults)) return "ERROR could not persist safety fault; control remains denied";
         }
         // A healthy event never clears a latched fault. Physical inspection and
         // an explicit broker-admin reset are future, separately authenticated work.
@@ -111,7 +112,7 @@ int main(int argc,char** argv){
     chmod(kSocket,0666);
     if(listen(server,8)!=0){perror("listen");unlink(kSocket);close(server);return 1;}
     std::signal(SIGINT,stop_signal);std::signal(SIGTERM,stop_signal);
-    std::map<std::string,std::string> faults; load_faults(faults);
+    std::map<std::string,std::string> faults; load_faults(faults); load_faults(faults);
     std::cerr<<"techPortBroker: listening; physical port control remains disabled without a validated backend\n";
     while(running){
         int client=accept4(server,nullptr,nullptr,SOCK_CLOEXEC);
