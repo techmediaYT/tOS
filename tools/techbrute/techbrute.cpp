@@ -33,6 +33,44 @@ struct Device {
     std::string tran, fstype, uuid, mounts, size, ro, rm, majmin;
 };
 
+struct UsbHardwareIdentity {
+    std::string vendor_id;
+    std::string product_id;
+    std::string value() const {
+        if(vendor_id.empty() || product_id.empty()) return {};
+        return vendor_id + ":" + product_id;
+    }
+};
+static std::string read_sysfs_value(const fs::path& path) {
+    std::ifstream in(path);
+    std::string value;
+    if(in && std::getline(in,value)) return trim(value);
+    return {};
+}
+static UsbHardwareIdentity usb_hardware_identity(const Device& device, bool testVirtualSource=false) {
+    if(testVirtualSource) {
+        const char* injected=std::getenv("TECHBRUTE_TEST_USB_HARDWARE_ID");
+        if(injected) {
+            std::string id=injected;
+            auto colon=id.find(':');
+            if(colon!=std::string::npos)
+                return {id.substr(0,colon),id.substr(colon+1)};
+        }
+        return {};
+    }
+    std::error_code ec;
+    fs::path node=fs::canonical(fs::path("/sys/class/block")/device.name/"device",ec);
+    if(ec) return {};
+    // USB storage commonly exposes idVendor/idProduct on the parent USB
+    // device, one or two levels above the SCSI/interface node.
+    for(fs::path current=node; !current.empty() && current!=current.root_path(); current=current.parent_path()) {
+        auto vid=read_sysfs_value(current/"idVendor");
+        auto pid=read_sysfs_value(current/"idProduct");
+        if(!vid.empty() && !pid.empty()) return {vid,pid};
+    }
+    return {};
+}
+
 static std::string trim(std::string s) {
     auto a=s.find_first_not_of(" \t\r\n");
     if(a==std::string::npos) return {};
@@ -225,6 +263,13 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
         while(std::getline(meta,line)) { auto pos=line.find('='); if(pos!=std::string::npos) saved[line.substr(0,pos)]=line.substr(pos+1); }
         const Device& physical=testVirtualSource ? src : physical_device(src,ds);
         auto same=[&](const std::string& key,const std::string& now){return saved.count(key) && saved[key]==now;};
+        const auto currentUsbId=usb_hardware_identity(physical,testVirtualSource).value();
+        if(saved.count("usb_hardware_id") && !saved["usb_hardware_id"].empty()) {
+            if(currentUsbId.empty())
+                throw std::runtime_error("DEVICE IDENTITY UNVERIFIED: the original USB Hardware ID (VID:PID) was recorded, but the reconnected device does not expose a verifiable USB Hardware ID. Recovery remains suspended.");
+            if(currentUsbId!=saved["usb_hardware_id"])
+                throw std::runtime_error("DEVICE IDENTITY CHANGED: expected USB Hardware ID "+saved["usb_hardware_id"]+", detected "+currentUsbId+". The device may have entered controller recovery/bootloader mode or suffered hardware failure. Recovery remains suspended; do not resume against this device.");
+        }
         bool stableIdentityMatches=false;
         if(testVirtualSource && saved.count("test_mode") && saved["test_mode"]=="1")
             stableIdentityMatches=same("majmin",src.majmin) && same("path",src.path);
@@ -298,6 +343,8 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
                     <<"size="<<sourcePhysical.size<<"\n"
                     <<"majmin="<<sourcePhysical.majmin<<"\n"
                     <<"test_mode="<<(testVirtualSource?"1":"0")<<"\n";
+        const auto usbId=usb_hardware_identity(sourcePhysical,testVirtualSource).value();
+        identityText<<"usb_hardware_id="<<usbId<<"\\n";
         const std::string identityData=identityText.str();
         ssize_t written=write(identityFd,identityData.data(),identityData.size());
         bool identityOk=written==static_cast<ssize_t>(identityData.size()) && fsync(identityFd)==0;
