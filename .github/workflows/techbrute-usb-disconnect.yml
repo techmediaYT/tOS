@@ -43,11 +43,15 @@ jobs:
       - name: Run USB disconnect and re-enumeration test
         run: |
           mkdir -p "$GITHUB_WORKSPACE/techbrute-usb-disconnect-report"
+          set +e
           sudo env \
             TECHBRUTE_BIN="$GITHUB_WORKSPACE/build/techbrute/techbrute" \
             TEST_OUTPUT="$GITHUB_WORKSPACE/techbrute-usb-disconnect-report" \
             bash tools/techbrute/tests/usb_disconnect_reenumeration_test.sh
+          test_rc=$?
+          # Always restore artifact readability, including when the test fails.
           sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE/techbrute-usb-disconnect-report"
+          exit "$test_rc"
 
       - name: Upload USB disconnect report
         if: always()
