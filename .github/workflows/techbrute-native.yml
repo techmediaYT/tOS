@@ -20,6 +20,7 @@ jobs:
           build/techbrute/techbrute --help | tee /tmp/techbrute-help.txt
           grep -q "structure-rescue" /tmp/techbrute-help.txt
           grep -q "filesystem-info" /tmp/techbrute-help.txt
+          grep -q "prepare-session" /tmp/techbrute-help.txt
           tsk_recover -V
           mmls -V
           fsstat -V
