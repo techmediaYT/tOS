@@ -95,6 +95,8 @@ if [[ $hardware_id_rc -eq 0 ]] || ! grep -q "DEVICE IDENTITY CHANGED" "$TEST_OUT
 fi
 [[ -s "$dest/recovery.img.map" ]] || { echo "FAIL: mapfile was lost after disconnect"; exit 1; }
 [[ -s "$dest/recovery.img.techbrute-source" ]] || { echo "FAIL: source identity record was lost"; exit 1; }
+[[ -s "$dest/recovery.img.events.log" ]] || { echo "FAIL: timestamped monitoring event log was not preserved"; exit 1; }
+grep -q "STOP " "$dest/recovery.img.events.log" || { echo "FAIL: monitoring stop reason missing from event log"; exit 1; }
 cp "$dest/recovery.img.map" "$TEST_OUTPUT/mapfile-after-disconnect"
 cp "$dest/recovery.img.techbrute-source" "$TEST_OUTPUT/source-identity-before-reenumeration"
 # Remove the vanished device node and create a replacement under a new name.
@@ -149,6 +151,7 @@ if [[ $monitor_rc -ne 125 ]] || ! grep -q "DEVICE DISCONNECTED" "$TEST_OUTPUT/ac
   exit 1
 fi
 [[ -s "$monitor_image.map" && -s "$monitor_image.techbrute-source" ]] || { echo "FAIL: active-disconnect mapfile or identity record was not preserved"; exit 1; }
+[[ -s "$monitor_image.events.log" ]] || { echo "FAIL: active-disconnect event log was not preserved"; exit 1; }
 echo "PASS: active ddrescue process group stopped on block-node disappearance; mapfile and identity record remained."
 monitor_rescue_pid=""
 # Inject a techPowerDetector electrical event through the test-only virtual-device hook.
