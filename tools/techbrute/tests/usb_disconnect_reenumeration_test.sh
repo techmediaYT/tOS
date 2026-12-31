@@ -108,12 +108,12 @@ newsrc="/dev/mapper/$replacement"
 echo "[disconnect-test] re-enumerated device node: $newsrc"
 # A different kernel device identity/name must NOT silently inherit the old session.
 set +e
-printf 'RECOVER\n' | env TECHBRUTE_TEST_MODE=1 timeout 15s "$TECHBRUTE_BIN" resume "$newsrc" "$dest/recovery.img" >"$TEST_OUTPUT/re-enumeration-resume.log" 2>&1
+printf 'RECOVER\n' | env TECHBRUTE_TEST_MODE=1 TECHBRUTE_TEST_USB_HARDWARE_ID=0951:1667 timeout 15s "$TECHBRUTE_BIN" resume "$newsrc" "$dest/recovery.img" >"$TEST_OUTPUT/re-enumeration-resume.log" 2>&1
 resume_rc=$?
 set -e
 cat "$TEST_OUTPUT/re-enumeration-resume.log"
-if [[ $resume_rc -eq 0 ]] || ! grep -qi "source identity" "$TEST_OUTPUT/re-enumeration-resume.log"; then
-  echo "FAIL: techBrute did not refuse resume against a different device identity"
+if [[ $resume_rc -eq 0 ]] || ! grep -q "DEVICE IDENTITY CHANGED" "$TEST_OUTPUT/re-enumeration-resume.log"; then
+  echo "FAIL: techBrute did not refuse resume against a changed USB Hardware ID"
   exit 1
 fi
 cmp -s "$TEST_OUTPUT/mapfile-after-disconnect" "$dest/recovery.img.map" || { echo "FAIL: mapfile changed during rejected re-enumeration"; exit 1; }
