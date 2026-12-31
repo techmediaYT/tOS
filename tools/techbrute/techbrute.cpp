@@ -164,7 +164,7 @@ static int command(const std::vector<std::string>& args) {
     if(pid==0) { std::vector<char*> av; for(const auto& a:args) av.push_back(const_cast<char*>(a.c_str())); av.push_back(nullptr); execvp(av[0],av.data()); _exit(127); }
     int st=0; waitpid(pid,&st,0); return WIFEXITED(st)?WEXITSTATUS(st):128;
 }
-static int command_monitored(const std::vector<std::string>& args,const std::string& sourcePath) {
+static int command_monitored(const std::vector<std::string>& args,const std::string& sourcePath,const std::string& expectedUsbId,bool testVirtualSource) {
     pid_t pid=fork();
     if(pid<0) return 127;
     if(pid==0) {
@@ -199,6 +199,20 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
         if(stat(sourcePath.c_str(),&sourceStat)!=0 || !S_ISBLK(sourceStat.st_mode))
             return stopForDeviceFailure("DEVICE DISCONNECTED — the storage block node disappeared during imaging.");
         const auto now=std::chrono::steady_clock::now();
+        if(!expectedUsbId.empty() && now>=nextProbe) {
+            try {
+                auto currentDevices=devices();
+                const auto& current=find_device(currentDevices,sourcePath);
+                const auto& physical=testVirtualSource ? current : physical_device(current,currentDevices);
+                const auto currentId=usb_hardware_identity(physical,testVirtualSource).value();
+                if(currentId.empty())
+                    return stopForDeviceFailure("DEVICE IDENTITY UNVERIFIED — USB Hardware ID became unavailable during imaging.");
+                if(currentId!=expectedUsbId)
+                    return stopForDeviceFailure("DEVICE IDENTITY CHANGED — expected USB Hardware ID "+expectedUsbId+", detected "+currentId+".");
+            } catch(const std::exception&) {
+                return stopForDeviceFailure("DEVICE IDENTITY UNVERIFIED — the source disappeared from the current device inventory during imaging.");
+            }
+        }
         if(canProbe && now>=nextProbe) {
             // Bounded read-only capacity ioctl: no extra media-sector reads.
             int probeStatus=command({"timeout","3s","blockdev","--getsize64",sourcePath});
@@ -438,7 +452,9 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
         int closeStatus=close(identityFd);
         if(!identityOk || closeStatus!=0) throw std::runtime_error("failed to persist source identity record; do not start imaging");
         }
-    int rc=command_monitored({"ddrescue","--force","--no-scrape",src.path,out.string(),map.string()},src.path);
+    const Device& monitoredPhysical=testVirtualSource ? src : physical_device(src,ds);
+    const std::string monitoredUsbId=usb_hardware_identity(monitoredPhysical,testVirtualSource).value();
+    int rc=command_monitored({"ddrescue","--force","--no-scrape",src.path,out.string(),map.string()},src.path,monitoredUsbId,testVirtualSource);
     if(rc!=0) { std::cerr<<"Initial pass stopped with status "<<rc<<". Re-run the same command to resume from the mapfile.\n"; return rc; }
     std::cout<<"Initial pass complete. The mapfile is retained for resumable follow-up.\n";
     auto after=testVirtualSource ? std::optional<bool>{} : smart_health(physical_device(src,ds).path);
@@ -447,7 +463,7 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
     if(answer=="RETRY") {
         auto beforeRetry=testVirtualSource ? std::optional<bool>{} : smart_health(physical_device(src,ds).path);
         if(beforeRetry && !*beforeRetry) { std::cerr<<"Retry cancelled: source SMART health is failing. Preserve the current image and mapfile.\n"; return 3; }
-        int rr=command_monitored({"ddrescue","-d","--force","--retry-passes=3",src.path,out.string(),map.string()},src.path);
+        int rr=command_monitored({"ddrescue","-d","--force","--retry-passes=3",src.path,out.string(),map.string()},src.path,monitoredUsbId,testVirtualSource);
         if(rr!=0) { std::cerr<<"Retry phase stopped with status "<<rr<<"; rerun to resume.\n"; return rr; }
     } else std::cout<<"Retry phase skipped. You can resume later with the same source, image, and mapfile.\n";
     return 0;
