@@ -1,0 +1,27 @@
+[Unit]
+Description=tOS USB electrical telemetry monitor (techPowerDetector)
+Documentation=file:/usr/share/doc/techbrute/TECHPOWERDETECTOR_PROTOCOL.md
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/techpowerdetector --config /etc/techpowerdetector.conf
+Restart=on-failure
+RestartSec=3
+User=root
+Group=root
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+PrivateTmp=true
+RestrictAddressFamilies=AF_UNIX
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+ReadOnlyPaths=/sys
+
+[Install]
+WantedBy=multi-user.target
