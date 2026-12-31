@@ -45,9 +45,18 @@ jobs:
       - name: Simulate a failing USB and show techBrute CLI output
         run: |
           sudo env TECHBRUTE_BIN="$GITHUB_WORKSPACE/build/techbrute/techbrute" bash -x tools/techbrute/tests/failing_usb_loop_test.sh
-      - name: Recover and hash-compare the actual tDE repository on a damaged DT106
+      - name: Recover the tDE repository with staged multi-pass retries and record diffs
         run: |
-          sudo env TECHBRUTE_BIN="$GITHUB_WORKSPACE/build/techbrute/techbrute" TDE_REPO="$GITHUB_WORKSPACE/tde-reference" bash -x tools/techbrute/tests/tde_repository_recovery_test.sh
+          mkdir -p "$GITHUB_WORKSPACE/techbrute-recovery-diff"
+          sudo env TECHBRUTE_BIN="$GITHUB_WORKSPACE/build/techbrute/techbrute" TDE_REPO="$GITHUB_WORKSPACE/tde-reference" DIFF_OUTPUT="$GITHUB_WORKSPACE/techbrute-recovery-diff" bash -x tools/techbrute/tests/tde_repository_recovery_test.sh
+      - name: Upload recovery hashes and byte-level diffs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: techbrute-multipass-recovery-diff
+          path: techbrute-recovery-diff/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Render actual Qt interface preview
         env:
           QT_QPA_PLATFORM: offscreen
