@@ -1,0 +1,69 @@
+name: techBrute electrical power fault matrix
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'tools/techbrute/**'
+      - '.github/workflows/techbrute-power-fault-matrix.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  electrical-fault-matrix:
+    name: tPD sensor faults, broker latching and watchdog
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out tOS
+        uses: actions/checkout@v4
+
+      - name: Install build and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ python3 util-linux qt6-base-dev qt6-wayland-dev qt6-wayland-private-dev qt6-base-private-dev
+
+      - name: Build techBrute, tPD and techPortBroker
+        run: |
+          cmake -S tools/techbrute -B build/techbrute -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/techbrute --parallel 2
+          cmake --build build/techbrute --target techpowerdetector techportbroker --parallel 2
+          test -x build/techbrute/techbrute
+          test -x build/techbrute/techpowerdetector
+          test -x build/techbrute/techportbroker
+
+      - name: Compile isolated tPD sensor evaluator test
+        run: |
+          g++ -std=c++17 -pthread tools/techbrute/tests/techpowerdetector_sensor_test.cpp -o /tmp/techpowerdetector-sensor-test
+
+      - name: Test every synthetic electrical sensor condition
+        run: |
+          mkdir -p power-fault-matrix-report
+          /tmp/techpowerdetector-sensor-test 2>&1 | tee power-fault-matrix-report/sensor-matrix.log
+
+      - name: Test heartbeat timeout and USB port correlation
+        run: |
+          python3 tools/techbrute/tests/techbrute_power_watchdog_contract_test.py 2>&1 | tee power-fault-matrix-report/watchdog-contract.log
+
+      - name: Validate broker test syntax
+        run: python3 -m py_compile tools/techbrute/tests/techportbroker_security_test.py
+
+      - name: Test broker fault latching, telemetry loss and port isolation
+        run: |
+          set +e
+          sudo env TECHPORTBROKER_BIN="$GITHUB_WORKSPACE/build/techbrute/techportbroker" \
+            TECHBRUTE_BIN="$GITHUB_WORKSPACE/build/techbrute/techbrute" \
+            python3 tools/techbrute/tests/techportbroker_security_test.py 2>&1 | tee power-fault-matrix-report/broker-matrix.log
+          test_rc=${PIPESTATUS[0]}
+          exit "$test_rc"
+
+      - name: Upload electrical fault matrix report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: techbrute-electrical-power-fault-matrix
+          path: power-fault-matrix-report/
+          if-no-files-found: warn
+          retention-days: 14
