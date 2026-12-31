@@ -228,6 +228,18 @@ static int open_power_event_socket() {
     fs::create_directories("/run/techbrute",ec);
     if(ec) { close(fd); return -1; }
     std::strncpy(address.sun_path,path.c_str(),sizeof(address.sun_path)-1);
+    struct stat existing{};
+    if(lstat(path.c_str(),&existing)==0) {
+        if(!S_ISSOCK(existing.st_mode)) { close(fd); errno=EEXIST; return -1; }
+        int probe=socket(AF_UNIX,SOCK_DGRAM|SOCK_CLOEXEC,0);
+        if(probe<0) { close(fd); return -1; }
+        const int connected=connect(probe,reinterpret_cast<sockaddr*>(&address),sizeof(address));
+        const int probeError=errno;
+        close(probe);
+        if(connected==0) { close(fd); errno=EADDRINUSE; return -1; }
+        if(probeError!=ECONNREFUSED && probeError!=ENOENT) { close(fd); errno=probeError; return -1; }
+        unlink(path.c_str());
+    }
     if(bind(fd,reinterpret_cast<sockaddr*>(&address),sizeof(address))!=0) { close(fd); return -1; }
     chmod(path.c_str(),0660);
     return fd;
