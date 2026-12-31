@@ -9,7 +9,6 @@
 #include <ctime>
 #include <csignal>
 #include <chrono>
-#include <thread>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -185,6 +184,8 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
         while(waitpid(pid,&status,0)<0 && errno==EINTR) {}
         return 125;
     };
+    const bool canProbe=exists_cmd("timeout") && exists_cmd("blockdev");
+    if(!canProbe) std::cerr<<"WARNING: timeout/coreutils or blockdev/util-linux is missing; active imaging can detect block-node disappearance but cannot perform bounded communication probes.\\n";
     auto nextProbe=std::chrono::steady_clock::now();
     for(;;) {
         pid_t done=waitpid(pid,&status,WNOHANG);
@@ -194,7 +195,7 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
         if(stat(sourcePath.c_str(),&sourceStat)!=0 || !S_ISBLK(sourceStat.st_mode))
             return stopForDeviceFailure("DEVICE DISCONNECTED — the storage block node disappeared during imaging.");
         const auto now=std::chrono::steady_clock::now();
-        if(now>=nextProbe) {
+        if(canProbe && now>=nextProbe) {
             // Bounded read-only capacity ioctl: no extra media-sector reads.
             int probeStatus=command({"timeout","3s","blockdev","--getsize64",sourcePath});
             if(probeStatus!=0)
