@@ -1236,7 +1236,7 @@ static int port_request(const std::string& port,const std::string& operation) {
     }
     char response[1024]{};const ssize_t n=recv(fd,response,sizeof(response)-1,0);close(fd);
     if(n<=0) throw std::runtime_error("techPortBroker returned no response");
-    std::string result(response,static_cast<size_t>(n));std::cout<<result<<"\\n";
+    std::string result(response,static_cast<size_t>(n));std::cout<<result<<"\n";
     return result.rfind("DENIED",0)==0||result.rfind("ERROR",0)==0?3:0;
 }
 static void usage() {
