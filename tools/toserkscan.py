@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import re
 import subprocess
 import sys
@@ -57,10 +56,10 @@ def _read_installation_id(root: Path) -> str | None:
 
 
 def _verify_signature(manifest: Path, signature: Path, public_key: Path) -> tuple[bool, str]:
-    if not public_key.is_file():
-        return False, f"trusted public key not found: {public_key}"
-    if not signature.is_file():
-        return False, "detached manifest signature is missing"
+    if not public_key.is_file() or public_key.is_symlink():
+        return False, f"trusted public key not found or unsafe: {public_key}"
+    if not signature.is_file() or signature.is_symlink():
+        return False, "detached manifest signature is missing or unsafe"
     try:
         proc = subprocess.run(
             ["openssl", "dgst", "-sha256", "-verify", str(public_key),
