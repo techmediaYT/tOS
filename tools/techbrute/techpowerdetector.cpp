@@ -132,7 +132,13 @@ int main(int argc,char** argv) {
     for(int i=1;i<argc;++i) {
         const std::string arg=argv[i];
         if(arg=="--config" && i+1<argc) config=argv[++i];
-        else if(arg=="--help" || arg=="-h") { std::cout<<"techPowerDetector --config /etc/techpowerdetector.conf\n"; return 0; }
+        else if(arg=="--help" || arg=="-h") { std::cout<<"techPowerDetector --config /etc/techpowerdetector.conf [--validate-config]\n"; return 0; }
+        else if(arg=="--validate-config") {
+            std::vector<PortConfig> check; std::string why;
+            if(!load_config(config,check,why)) { std::cerr<<"techPowerDetector: "<<why<<"\n"; return 2; }
+            std::cout<<"Valid configuration for "<<check.size()<<" USB port(s).\n";
+            return 0;
+        }
         else { std::cerr<<"unknown argument: "<<arg<<"\n"; return 2; }
     }
     std::vector<PortConfig> ports; std::string error;
@@ -147,9 +153,12 @@ int main(int argc,char** argv) {
             Sample s{}; std::string fault;
             if(!sample(p,s,fault)) {
                 if(latched[p.port]!=fault) {
-                    send_event(fd,p.port,fault,nullptr,"Configured sensor read failed or measured value exceeded its configured safety envelope");
-                    std::cerr<<"techPowerDetector: "<<p.port<<" "<<fault<<"\n"; latched[p.port]=fault;
+                    std::cerr<<"techPowerDetector: "<<p.port<<" "<<fault<<"\n";
+                    latched[p.port]=fault;
                 }
+                // Repeat a latched fault: it may have occurred before techBrute
+                // created its temporary receiving socket.
+                send_event(fd,p.port,fault,nullptr,"Configured sensor read failed or measured value exceeded its configured safety envelope");
                 continue;
             }
             if(!latched[p.port].empty()) continue; // latched until operator inspection/restart
