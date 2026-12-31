@@ -60,17 +60,3 @@ ddrescue --force --retry-passes=1 "/dev/mapper/$dm" "$tmp/recovered.img" "$tmp/r
 echo "[fault-test] Compare recovered image with the original virtual USB"
 cmp "$tmp/virtual-usb.img" "$tmp/recovered.img"
 echo "PASS: injected read errors were recorded and the resumed image is byte-identical."
- "$tmp/recovery.map" || {
-  echo "ddrescue did not record an unreadable range in its mapfile" >&2
-  cat "$tmp/recovery.map" >&2
-  exit 1
-}
-
-echo "[fault-test] Repair the simulated transport, then resume from the same map"
-dmsetup remove "$dm"
-dmsetup create "$dm" --table "0 $sectors linear $loop 0"
-ddrescue --force --retry-passes=1 "/dev/mapper/$dm" "$tmp/recovered.img" "$tmp/recovery.map"
-
-echo "[fault-test] Compare recovered image with the original virtual USB"
-cmp "$tmp/virtual-usb.img" "$tmp/recovered.img"
-echo "PASS: injected read errors were recorded and the resumed image is byte-identical."
