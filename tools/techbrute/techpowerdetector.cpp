@@ -119,12 +119,25 @@ static std::string timestamp() {
 static std::string json_escape(const std::string& s) {
     std::string out; for(char c:s) { if(c=='"' || c=='\\') out.push_back('\\'); if(c=='\n' || c=='\r') continue; out.push_back(c); } return out;
 }
+static void publish_to_port_broker(const std::string& port,const std::string& event) {
+    int control=socket(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0);
+    if(control<0) return;
+    sockaddr_un broker{}; broker.sun_family=AF_UNIX;
+    const char* path="/run/techbrute/techportbroker.sock";
+    std::strncpy(broker.sun_path,path,sizeof(broker.sun_path)-1);
+    if(connect(control,reinterpret_cast<sockaddr*>(&broker),sizeof(broker))==0) {
+        const std::string message="EVENT "+port+" "+event;
+        (void)send(control,message.data(),message.size(),MSG_NOSIGNAL);
+    }
+    close(control);
+}
 static bool send_event(int fd,const std::string& port,const std::string& event,const Sample* s,const std::string& message={}) {
     sockaddr_un addr{}; addr.sun_family=AF_UNIX; std::strncpy(addr.sun_path,kSocket,sizeof(addr.sun_path)-1);
     std::ostringstream j; j<<"{\"event\":\""<<event<<"\",\"port\":\""<<json_escape(port)<<"\",\"timestamp\":\""<<timestamp()<<"\"";
     if(!message.empty()) j<<",\"message\":\""<<json_escape(message)<<"\"";
     if(s) j<<",\"outgoing_mv\":"<<s->outMv<<",\"outgoing_ma\":"<<s->outMa<<",\"incoming_mv\":"<<s->inMv<<",\"incoming_ma\":"<<s->inMa;
     j<<"}"; const auto payload=j.str();
+    publish_to_port_broker(port,event);
     return sendto(fd,payload.data(),payload.size(),MSG_NOSIGNAL,reinterpret_cast<sockaddr*>(&addr),sizeof(addr))==static_cast<ssize_t>(payload.size());
 }
 int main(int argc,char** argv) {
