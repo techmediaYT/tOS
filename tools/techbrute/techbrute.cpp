@@ -200,6 +200,56 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath) {
     } else std::cout<<"Retry phase skipped. You can resume later with the same source, image, and mapfile.\n";
     return 0;
 }
+
+static int inspect_image(const std::string& image) {
+    struct stat st{};
+    if(stat(image.c_str(),&st)!=0 || !S_ISREG(st.st_mode))
+        throw std::runtime_error("inspect-image requires an existing regular image file");
+    std::cout<<"Image: "<<image<<" ("<<human_size(std::to_string((unsigned long long)st.st_size))<<")\\n";
+    std::cout<<"Partition table / layout (read-only):\\n";
+    if(exists_cmd("fdisk")) {
+        int rc=command({"fdisk","-l",image});
+        if(rc!=0) std::cerr<<"fdisk could not fully interpret the image.\\n";
+    } else std::cerr<<"fdisk not installed; install util-linux for partition inspection.\\n";
+    if(exists_cmd("blkid")) {
+        std::cout<<"Recognized signatures: ";
+        int rc=command({"blkid","-p",image});
+        if(rc!=0) std::cout<<"none detected or image contains a partition table requiring loop/offset inspection.\\n";
+    }
+    std::cout<<"This command did not modify the image.\\n";
+    return 0;
+}
+static int deep_rescue(const std::string& image,const std::string& destination) {
+    if(geteuid()!=0) throw std::runtime_error("deep-rescue requires root for device and mount verification");
+    if(!exists_cmd("photorec")) throw std::runtime_error("PhotoRec is required (package: testdisk)");
+    struct stat is{}, ds{};
+    if(stat(image.c_str(),&is)!=0 || !S_ISREG(is.st_mode))
+        throw std::runtime_error("deep-rescue input must be an existing regular disk image");
+    fs::path dest=destination;
+    if(!fs::exists(dest) || !fs::is_directory(dest))
+        throw std::runtime_error("recovery destination must be an existing directory");
+    if(stat(dest.c_str(),&ds)!=0) throw std::runtime_error("cannot inspect recovery destination");
+    if(is.st_dev==ds.st_dev)
+        throw std::runtime_error("REFUSED: recovery destination must be on a different filesystem from the source image");
+    if(fs::directory_iterator(dest)!=fs::directory_iterator())
+        throw std::runtime_error("REFUSED: recovery destination must be empty; existing files will not be overwritten");
+    auto srcHealth=smart_health(findmnt_source(fs::path(image)));
+    auto dstDev=findmnt_source(dest);
+    const auto& d=find_device(devices(),dstDev);
+    auto destHealth=smart_health(d.path);
+    if(destHealth && !*destHealth) {
+        std::cerr<<"This drive has signs of critical damage. We recommend to not save the recovered data to this drive.\\n";
+        throw std::runtime_error("destination SMART health check failed");
+    }
+    if(!destHealth) std::cerr<<"WARNING: destination SMART health is unknown.\\n";
+    (void)srcHealth;
+    std::cout<<"PhotoRec will scan the image read-only and write carved files into: "<<dest<<"\\n";
+    std::cout<<"Carved files may have generic names and may lack original paths or metadata.\\n";
+    std::cout<<"Type CARVE to start: "; std::string answer; std::cin>>answer;
+    if(answer!="CARVE") { std::cout<<"Cancelled.\\n"; return 1; }
+    return command({"photorec","/log","/d",dest.string(),image});
+}
+
 static void usage() {
     std::cout<<"techBrute — storage diagnostics and data recovery\n\n"
       <<"Usage:\n  techbrute inventory\n  techbrute health /dev/sdX\n"
@@ -215,7 +265,7 @@ int main(int argc,char** argv) {
         if(cmd=="--help" || cmd=="-h" || cmd=="help") { usage(); return 0; }
         if(cmd=="inventory") return inventory();
         if(cmd=="health" && argc==3) return health(argv[2]);
-        if(cmd=="rescue-image" && argc==4) return rescue(argv[2],argv[3]);
+        if(cmd=="rescue-image" && argc==4) return rescue(argv[2],argv[3]);\n        if(cmd=="inspect-image" && argc==3) return inspect_image(argv[2]);\n        if(cmd=="deep-rescue" && argc==4) return deep_rescue(argv[2],argv[3]);
         usage(); return 2;
     } catch(const std::exception& e) { std::cerr<<"techBrute: "<<e.what()<<"\n"; return 2; }
 }
