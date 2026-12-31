@@ -46,8 +46,6 @@ def flatten(nodes: list[dict[str, Any]], parent: str | None = None):
 
 def resolve_device(value: str, devices: list[dict[str, Any]]) -> dict[str, Any]:
     requested = Path(value)
-    if not requested.exists():
-        raise DeviceError(f"device does not exist: {value}")
     resolved = str(requested.resolve())
     matches = [d for d in flatten(devices) if d.get("path") == resolved or d.get("kname") == requested.name]
     if len(matches) != 1:
