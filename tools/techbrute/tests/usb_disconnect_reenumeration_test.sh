@@ -108,4 +108,37 @@ if [[ $resume_rc -eq 0 ]] || ! grep -qi "source identity" "$TEST_OUTPUT/re-enume
 fi
 cmp -s "$TEST_OUTPUT/mapfile-after-disconnect" "$dest/recovery.img.map" || { echo "FAIL: mapfile changed during rejected re-enumeration"; exit 1; }
 echo "PASS: changed USB Hardware ID rejected; disconnect state persisted; old node disappeared; new device node rejected for resume."
+# Exercise the active process supervisor: a fake ddrescue child blocks while its block node vanishes.
+# This isolates cancellation/process-group behavior; the preceding scenario uses real ddrescue.
+monitor_dm="tbrute_monitor_$"
+dmsetup create "$monitor_dm" --table "0 $sectors linear $loop 0"
+monitor_src="/dev/mapper/$monitor_dm"
+fakebin="$work/fakebin"
+mkdir -p "$fakebin"
+cat >"$fakebin/ddrescue" <<'FAKE'
+#!/usr/bin/env bash
+set -e
+for arg in "$@"; do mapfile_path="$arg"; done
+touch "$mapfile_path"
+touch "$FAKE_DDRESCUE_STARTED"
+exec sleep 30
+FAKE
+chmod +x "$fakebin/ddrescue"
+monitor_image="$dest/monitor.img"
+printf 'RECOVER\n' | env PATH="$fakebin:$PATH" FAKE_DDRESCUE_STARTED="$work/fake-ddrescue-started" TECHBRUTE_TEST_MODE=1 TECHBRUTE_TEST_USB_HARDWARE_ID=0951:1666 "$TECHBRUTE_BIN" rescue-image "$monitor_src" "$monitor_image" >"$TEST_OUTPUT/active-disconnect.log" 2>&1 &
+monitor_rescue_pid=$!
+for _ in $(seq 1 100); do [[ -e "$work/fake-ddrescue-started" ]] && break; sleep 0.05; done
+[[ -e "$work/fake-ddrescue-started" ]] || { cat "$TEST_OUTPUT/active-disconnect.log"; echo "FAIL: fake ddrescue child did not start"; exit 1; }
+dmsetup remove "$monitor_dm"
+set +e
+wait "$monitor_rescue_pid"
+monitor_rc=$?
+set -e
+cat "$TEST_OUTPUT/active-disconnect.log"
+if [[ $monitor_rc -ne 125 ]] || ! grep -q "DEVICE DISCONNECTED" "$TEST_OUTPUT/active-disconnect.log"; then
+  echo "FAIL: techBrute did not terminate active imaging after the block node disappeared"
+  exit 1
+fi
+[[ -s "$monitor_image.map" && -s "$monitor_image.techbrute-source" ]] || { echo "FAIL: active-disconnect mapfile or identity record was not preserved"; exit 1; }
+echo "PASS: active ddrescue process group stopped on block-node disappearance; mapfile and identity record remained."
 echo "LIMITATION: this is a block-layer disconnect/re-enumeration simulation, not physical USB bus removal or power cycling."
