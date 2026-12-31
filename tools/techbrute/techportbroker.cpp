@@ -33,6 +33,7 @@ static bool save_faults(const std::map<std::string,std::string>& faults) {
     const char* path="/var/lib/techportbroker/faults.db";
     int fd=open(path,O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC|O_NOFOLLOW,0600);
     if(fd<0) return false;
+    (void)fchmod(fd,0600);
     bool ok=true;
     for(const auto& item:faults) {
         const std::string line=item.first+" "+item.second+"\\n";
