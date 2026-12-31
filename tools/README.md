@@ -2,15 +2,14 @@
 
 ## techBrute (native C++)
 
-The native executable is in [techbrute/](techbrute/). It is built with CMake
-and does not require Python.
+The native executable is in [techbrute/](techbrute/). It is built with CMake and does not require Python.
 
 ### Build dependencies
 
 Debian/Ubuntu:
 
 ```sh
-sudo apt install build-essential cmake util-linux smartmontools gddrescue testdisk
+sudo apt install build-essential cmake util-linux smartmontools gddrescue testdisk sleuthkit
 cmake -S tools/techbrute -B build/techbrute -DCMAKE_BUILD_TYPE=Release
 cmake --build build/techbrute --parallel
 ```
@@ -22,31 +21,26 @@ techbrute inventory
 techbrute health /dev/sdX
 sudo techbrute rescue-image /dev/sdX /mnt/recovery/disk.img
 techbrute inspect-image /mnt/recovery/disk.img
-sudo techbrute deep-rescue /mnt/recovery/disk.img /mnt/healthy-empty-drive/recovered
+sudo techbrute filesystem-info /mnt/recovery/disk.img
+sudo techbrute filesystem-info /mnt/recovery/disk.img PARTITION_START_SECTOR
+sudo techbrute structure-rescue /mnt/recovery/disk.img /mnt/healthy-empty-drive/recovered deleted PARTITION_START_SECTOR
+sudo techbrute deep-rescue /mnt/recovery/disk.img /mnt/healthy-empty-drive/carved
 ```
 
-The inventory reports block devices, sizes, model/vendor, transport,
-read-only/removable flags, filesystem identifiers and mountpoints. SMART
-diagnostics use smartmontools. Disk imaging uses GNU ddrescue, first with a
-low-stress no-scrape pass and optionally a separately confirmed direct retry
-pass. The ddrescue mapfile is retained to resume interrupted work.
+### Recovery workflow
 
-The output image and mapfile must be new paths on a filesystem mounted from a
-different physical disk than the source. The tool refuses an existing output,
-an existing mapfile, or a destination whose physical parent cannot be proven.
-A destination with a reported SMART failure is rejected with the warning:
-"This drive has signs of critical damage. We recommend to not save the recovered
-data to this drive."
+1. Inventory source and destination devices with techbrute inventory; inspect SMART data with techbrute health /dev/DEVICE.
+2. Acquire a raw image with rescue-image. GNU ddrescue uses a persistent mapfile, allowing the same command to resume after interruption. The first pass avoids scraping; a separately confirmed direct retry pass can stress failing media.
+3. Inspect the image using inspect-image and filesystem-info. The latter uses Sleuth Kit mmls and fsstat; supply a partition start sector to inspect its filesystem.
+4. Use structure-rescue to recover directory entries and paths through Sleuth Kit tsk_recover. Modes: deleted (unallocated entries), allocated (allocated entries), and all. For a partitioned image, supply the start sector from filesystem-info. Metadata must remain readable for original names and paths to be reconstructed.
+5. If filesystem metadata is unusable, use deep-rescue (PhotoRec) for signature carving. This can recover file contents but usually loses original filenames and directory paths.
 
-### Scope and safety boundaries
+The source device/image is never an output destination. Recovered files must be written to a different physical disk from the source image. Destination folders must already exist and be empty; existing files are never overwritten. The tool checks the destination physical device and SMART health where possible, and refuses a destination reporting SMART failure. Unknown health is warned about. The source image is read-only during filesystem extraction and carving.
 
-The native engine currently provides raw imaging, read-only image inspection,
-and PhotoRec signature carving into an empty destination on a different
-physical disk. It does not modify the source image during carving. Carving
-usually loses original filenames, directory paths, and metadata. Filesystem
-reconstruction and structure-aware directory recovery remain future work.
+### Limits
+
+This is a layered recovery workflow, not a guarantee of restoration. It cannot reconstruct overwritten sectors, decrypt encrypted volumes, repair filesystems, rewrite partition tables, or recover all fragmented files after severe metadata damage. Keep the original image and ddrescue mapfile unchanged. Do not run repair tools against a failing source device.
 
 ## tOSERK scanner prototype
 
-`toserkscan.py` remains a separate read-only signed-manifest assessor. It is
-not part of techBrute and is not a production trust system.
+`toserkscan.py` remains a separate read-only signed-manifest assessor. It is not part of techBrute and is not a production trust system.
