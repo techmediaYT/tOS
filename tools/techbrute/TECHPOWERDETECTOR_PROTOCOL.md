@@ -1,10 +1,12 @@
-# techPowerDetector → techBrute event protocol
+# techBrute ↔ techPowerDetector and techPortBroker control protocol
 
 ## Ownership and safety boundary
 
-Electrical telemetry belongs to **techPowerDetector**. It owns measurement of outgoing USB power, incoming electrical conditions, sensor validity, and any board-specific port protection. techBrute owns the recovery response: stop the active ddrescue process group, retain the image/mapfile/source-identity record, and show a clear failure state. Neither component may repeatedly reset or power-cycle a port while a fault is active.
+Electrical telemetry belongs to **techPowerDetector (tPD)**. Recovery decisions belong to **techBrute**. Privileged port operations are isolated behind **techPortBroker**, a separate root-owned policy service. techBrute sends explicit, allowlisted requests to the broker; tPD can publish telemetry but cannot request port operations. The broker authenticates Unix peer credentials, accepts telemetry only from the dedicated unprivileged `techpowerdetector` account, and accepts control requests only from root-owned techBrute. It rejects arbitrary commands. Faults latch per port; healthy telemetry cannot clear them.
 
-The repository now contains a native C++ techPowerDetector daemon. It reads explicitly configured sensor attributes from Linux sysfs; it does not contain universal sensor drivers because USB power-monitor hardware is controller/board-specific. It will not fabricate telemetry. If the board exposes no calibrated per-port sensors, this daemon cannot provide electrical protection and physical-device imaging remains blocked by techBrute's fail-closed handshake.
+**Important implementation boundary:** the broker currently has no board-specific USB power-switch backend. It therefore denies DISABLE_PORT, ENABLE_PORT, RESET_PORT and REENUMERATE rather than pretending to control hardware. A future backend must be implemented inside the broker, not tPD, and must independently enforce electrical safety. A compromised tPD must not gain the broker's root control authority.
+
+The repository contains native C++ techPowerDetector and techPortBroker daemons. It reads explicitly configured sensor attributes from Linux sysfs; it does not contain universal sensor drivers because USB power-monitor hardware is controller/board-specific. It will not fabricate telemetry. If the board exposes no calibrated per-port sensors, this daemon cannot provide electrical protection and physical-device imaging remains blocked by techBrute's fail-closed handshake.
 
 ## Hardware configuration
 
@@ -30,7 +32,7 @@ During physical-device imaging, techBrute creates a local Unix datagram socket:
 
 `/run/techbrute/techpowerdetector.sock`
 
-Permissions are `0660`; techPowerDetector runs as root and sends one UTF-8 JSON object per datagram. The `port` value must match the USB sysfs port identifier of the source device. Events for other ports are ignored.
+Permissions are `0660`; techBrute receives one UTF-8 JSON object per datagram. tPD runs as the dedicated unprivileged `techpowerdetector` account. In parallel, tPD publishes a compact event to the broker's `SOCK_SEQPACKET` endpoint at `/run/techbrute/techportbroker.sock`; broker peer credentials distinguish telemetry from privileged requests. The `port` value must match the USB sysfs port identifier of the source device. Events for other ports are ignored.
 
 While all configured sensor readings are valid and inside their configured limits, techPowerDetector sends `MONITOR_READY` and `TELEMETRY_OK` for each configured port once per second. The repeated ready event allows the detector to start before or after techBrute creates its temporary socket. techBrute requires a port-matched `MONITOR_READY` before ddrescue starts and a `TELEMETRY_OK` heartbeat at least every five seconds.
 
@@ -42,7 +44,7 @@ Example:
 
 Fields required by techBrute: `event` and `port`. The detector includes UTC timestamp and measured values on healthy telemetry events. Fault messages include the event, port, timestamp, and a concise explanation.
 
-## Event names
+## Broker request interface\n\nRoot-owned techBrute can request: `STATUS`, `DISABLE_PORT`, `ENABLE_PORT`, `RESET_PORT`, and `REENUMERATE`. Example: `sudo techbrute port-request 1-2 STATUS`. Requests are sent over a local Unix `SOCK_SEQPACKET` socket and return an explicit ACK, STATUS, DENIED, or ERROR response. The operation allowlist is fixed; no shell or arbitrary command execution is accepted. tPD can only send known telemetry event names and cannot issue requests. The broker rejects enable/reset/re-enumeration when a fault is latched. All physical operations are currently denied because no validated hardware backend is shipped.\n\n## Event names
 
 - `MONITOR_READY` — valid, in-range sensors for the selected port; required before imaging.
 - `TELEMETRY_OK` — healthy telemetry heartbeat; required at least once every five seconds.
@@ -58,6 +60,6 @@ A techBrute-side heartbeat timeout produces a telemetry-lost stop even if the de
 
 ## Install and operational limitations
 
-The CMake build installs `techpowerdetector`, the example configuration, and `techpowerdetector.service`. After configuring real sensor paths and thresholds, enable the service with systemd. The service is hardened read-only against sysfs and is not permitted to manipulate USB power.
+The CMake build installs `techpowerdetector`, `techportbroker`, both systemd services, the sysusers account definition, and the example configuration. Enable `techportbroker.service` before `techpowerdetector.service`. tPD runs without root privileges and reads sysfs only. The broker is the only component intended to own a future privileged hardware-control backend.
 
-This implementation provides the native daemon, configuration validation, sensor polling, threshold evaluation, fault latching, heartbeat/event transport, and techBrute integration. It does **not** supply universal hardware sensor drivers, calibration, or board-specific port power-switch control. Those require the actual motherboard/USB controller and sensor documentation, and must be validated on the target hardware before claiming electrical protection is production-ready. Never test a short circuit by physically shorting a port.
+This implementation provides the native daemon, configuration validation, sensor polling, threshold evaluation, fault latching, heartbeat/event transport, and techBrute integration. It does **not** supply universal hardware sensor drivers, calibration, or board-specific port power-switch control. The broker currently enforces authentication, operation allowlisting, per-port fault latching and fail-closed denials, but cannot physically switch a port until a board-specific backend is developed and validated. Those require the actual motherboard/USB controller and sensor documentation, and must be validated on the target hardware before claiming electrical protection is production-ready. Never test a short circuit by physically shorting a port.
