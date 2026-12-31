@@ -200,6 +200,9 @@ public:
         recover->setObjectName("primary");
         connect(recover, &QPushButton::clicked, this, &TechBruteWindow::startRecovery);
         actionLayout->addWidget(recover);
+        auto *deviceState = new QPushButton("Check selected device status");
+        connect(deviceState, &QPushButton::clicked, this, &TechBruteWindow::checkDeviceState);
+        actionLayout->addWidget(deviceState);
         auto *scan = new QPushButton("Run detailed diagnostics");
         connect(scan, &QPushButton::clicked, this, &TechBruteWindow::runDiagnostics);
         actionLayout->addWidget(scan);
@@ -316,6 +319,19 @@ private:
         connect(active_, &QProcess::readyRead, this, [this] {
             const QString out = QString::fromLocal8Bit(active_->readAll());
             append(out);
+            if (out.contains("DEVICE DISCONNECTED") || out.contains("STORAGE UNAVAILABLE")) {
+                status_->setText("●  Device disconnected");
+                status_->setStyleSheet("color:#ffaaaa;font-weight:650;padding:9px 13px;background:rgba(220,65,65,35);border-radius:12px;");
+            } else if (out.contains("DEVICE NOT RESPONDING")) {
+                status_->setText("●  Device not responding");
+                status_->setStyleSheet("color:#ffaaaa;font-weight:650;padding:9px 13px;background:rgba(220,65,65,35);border-radius:12px;");
+            } else if (out.contains("DEVICE IDENTITY CHANGED") || out.contains("DEVICE IDENTITY UNVERIFIED")) {
+                status_->setText("●  Identity verification failed");
+                status_->setStyleSheet("color:#ffaaaa;font-weight:650;padding:9px 13px;background:rgba(220,65,65,35);border-radius:12px;");
+            } else if (out.contains("DEVICE DETECTED — STORAGE RESPONDING")) {
+                status_->setText("●  Device responding");
+                status_->setStyleSheet("color:#a8e5c1;font-weight:650;padding:9px 13px;background:rgba(85,190,130,25);border-radius:12px;");
+            }
             if (activeMode_ == "recovery" && !retryPrompted_ && out.contains("Type RETRY to continue")) {
                 retryPrompted_ = true;
                 QTimer::singleShot(0, this, [this] {
@@ -329,6 +345,10 @@ private:
         connect(active_, qOverload<int,QProcess::ExitStatus>(&QProcess::finished), this, [this](int code,QProcess::ExitStatus) {
             append(QString("\n[techBrute exited with status %1]\n").arg(code));
             setBusy(false, {});
+            if (activeMode_ == "recovery" && code != 0) {
+                status_->setText("●  Recovery stopped — session preserved");
+                status_->setStyleSheet("color:#ffaaaa;font-weight:650;padding:9px 13px;background:rgba(220,65,65,35);border-radius:12px;");
+            }
             active_->deleteLater();
             active_ = nullptr;
             if (activeMode_ == "recovery") QMessageBox::information(this, code==0?"Recovery workflow finished":"Recovery workflow stopped",
@@ -390,6 +410,12 @@ private slots:
             lastImagePath_=image;
         }
         runCommand({"status",lastImagePath_}, "status");
+    }
+    void checkDeviceState() {
+        const QString dev = selectedDevice();
+        if (dev.isEmpty()) { QMessageBox::warning(this,"Select a device","Select a physical disk first."); return; }
+        append("Checking real Linux block-device responsiveness and USB identity for " + dev + "…\\n");
+        runCommand({"device-state",dev}, "device-state");
     }
     void runDiagnostics() {
         const QString dev = selectedDevice();
