@@ -35,11 +35,18 @@ bad_end=$((bad_start + bad_len))
 dmsetup create "$dm" --table "$(printf '0 %s linear %s 0\n%s %s error\n%s %s linear %s %s' \
   "$bad_start" "$loop" "$bad_start" "$bad_len" "$bad_end" "$((sectors-bad_end))" "$loop" "$bad_end")"
 
+if [[ -x "${TECHBRUTE_BIN:-}" ]]; then
+  echo "[techBrute] Live device inventory:"
+  "${TECHBRUTE_BIN}" inventory
+  echo "[techBrute] Diagnostics for injected failing device:"
+  "${TECHBRUTE_BIN}" report "/dev/mapper/$dm"
+fi
+
 echo "[fault-test] First pass against virtual failing USB"
 ddrescue --force --no-scrape "/dev/mapper/$dm" "$tmp/recovered.img" "$tmp/recovery.map"
 
 # The mapfile must record that the first pass could not read everything.
-grep -Eq ' [?/\\*-] || {
+grep -Eq ' [?/\\*-]$' "$tmp/recovery.map" || {
   echo "ddrescue did not record an unreadable range in its mapfile" >&2
   cat "$tmp/recovery.map" >&2
   exit 1
