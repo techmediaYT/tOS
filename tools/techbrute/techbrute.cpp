@@ -285,23 +285,25 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
     // Persist source identity before imaging so interrupted acquisitions can
     // be resumed only against the same physical device. O_EXCL prevents
     // replacing an existing identity record.
-    const Device& sourcePhysical=testVirtualSource ? src : physical_device(src,ds);
-    int identityFd=open(identity.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0600);
-    if(identityFd<0) throw std::runtime_error("cannot create source identity record without overwriting: "+identity.string());
-    std::ostringstream identityText;
-    identityText<<"path="<<src.path<<"\n"
-                <<"serial="<<sourcePhysical.serial<<"\n"
-                <<"wwn="<<sourcePhysical.wwn<<"\n"
-                <<"model="<<sourcePhysical.model<<"\n"
-                <<"vendor="<<sourcePhysical.vendor<<"\n"
-                <<"size="<<sourcePhysical.size<<"\n"
-                <<"majmin="<<sourcePhysical.majmin<<"\n"
-                <<"test_mode="<<(testVirtualSource?"1":"0")<<"\n";
-    const std::string identityData=identityText.str();
-    ssize_t written=write(identityFd,identityData.data(),identityData.size());
-    bool identityOk=written==static_cast<ssize_t>(identityData.size()) && fsync(identityFd)==0;
-    int closeStatus=close(identityFd);
-    if(!identityOk || closeStatus!=0) throw std::runtime_error("failed to persist source identity record; do not start imaging");
+    if(!resumeExisting) {
+        const Device& sourcePhysical=testVirtualSource ? src : physical_device(src,ds);
+        int identityFd=open(identity.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0600);
+        if(identityFd<0) throw std::runtime_error("cannot create source identity record without overwriting: "+identity.string());
+        std::ostringstream identityText;
+        identityText<<"path="<<src.path<<"\n"
+                    <<"serial="<<sourcePhysical.serial<<"\n"
+                    <<"wwn="<<sourcePhysical.wwn<<"\n"
+                    <<"model="<<sourcePhysical.model<<"\n"
+                    <<"vendor="<<sourcePhysical.vendor<<"\n"
+                    <<"size="<<sourcePhysical.size<<"\n"
+                    <<"majmin="<<sourcePhysical.majmin<<"\n"
+                    <<"test_mode="<<(testVirtualSource?"1":"0")<<"\n";
+        const std::string identityData=identityText.str();
+        ssize_t written=write(identityFd,identityData.data(),identityData.size());
+        bool identityOk=written==static_cast<ssize_t>(identityData.size()) && fsync(identityFd)==0;
+        int closeStatus=close(identityFd);
+        if(!identityOk || closeStatus!=0) throw std::runtime_error("failed to persist source identity record; do not start imaging");
+        }
     int rc=command({"ddrescue","--force","--no-scrape",src.path,out.string(),map.string()});
     if(rc!=0) { std::cerr<<"Initial pass stopped with status "<<rc<<". Re-run the same command to resume from the mapfile.\n"; return rc; }
     std::cout<<"Initial pass complete. The mapfile is retained for resumable follow-up.\n";
