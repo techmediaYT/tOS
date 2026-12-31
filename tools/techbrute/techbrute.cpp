@@ -239,6 +239,21 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
     return 0;
 }
 
+static int session_status(const std::string& imagePath) {
+    fs::path image=imagePath, map=image; map += ".map";
+    fs::path identity=image; identity += ".techbrute-source";
+    if(!fs::is_regular_file(image) || !fs::is_regular_file(map) || !fs::is_regular_file(identity))
+        throw std::runtime_error("session status requires image, .map, and .techbrute-source files");
+    std::cout<<"techBrute session status\\nImage: "<<image<<"\\nMap: "<<map<<"\\n";
+    std::ifstream meta(identity); std::string line;
+    while(std::getline(meta,line)) std::cout<<"Source identity: "<<line<<"\\n";
+    struct stat st{}; if(stat(image.c_str(),&st)==0)
+        std::cout<<"Image size: "<<human_size(std::to_string((unsigned long long)st.st_size))<<"\\n";
+    if(!exists_cmd("ddrescuelog"))
+        throw std::runtime_error("ddrescuelog is required to summarize the persistent mapfile (GNU ddrescue)");
+    std::cout<<"\\nMapfile progress summary:\\n";
+    return command({"ddrescuelog","--show-status",map.string()});
+}
 static int inspect_image(const std::string& image) {
     struct stat st{};
     if(stat(image.c_str(),&st)!=0 || !S_ISREG(st.st_mode))
@@ -641,7 +656,8 @@ int main(int argc,char** argv) {
         }
         if(cmd=="resume" && argc==4) return rescue(argv[2],argv[3],true);
         if(cmd=="resume") throw std::runtime_error("usage: sudo techbrute resume /dev/sdX /recovery/path/disk.img (requires the matching .map and .techbrute-source files)");
-        if(cmd=="status") throw std::runtime_error("session status discovery is not implemented yet");
+        if(cmd=="status" && argc==3) return session_status(argv[2]);
+        if(cmd=="status") throw std::runtime_error("usage: techbrute status /recovery/path/disk.img");
         if(cmd=="prepare-session" && argc==4) return prepare_session(argv[2],argv[3]);
         if(cmd=="health" && argc==3) return health(argv[2]);
         if(cmd=="report" && (argc==3 || argc==4)) return report_device(argv[2],argc==4?std::optional<std::string>(argv[3]):std::nullopt);
