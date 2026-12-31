@@ -10,7 +10,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install build tools and recovery backends
-        run: sudo apt-get update && sudo apt-get install -y cmake g++ qt6-base-dev qt6-wayland-dev qt6-wayland-private-dev qt6-base-private-dev sleuthkit gddrescue testdisk smartmontools util-linux dmsetup libwayland-bin
+        run: sudo apt-get update && sudo apt-get install -y cmake g++ qt6-base-dev qt6-wayland-dev qt6-wayland-private-dev qt6-base-private-dev sleuthkit gddrescue testdisk smartmontools util-linux dmsetup libwayland-bin e2fsprogs python3 udev
+      - name: Check out the actual tDE Linux repository
+        uses: actions/checkout@v4
+        with:
+          repository: techmediaYT/techDesktopEnvironment
+          ref: main
+          path: tde-reference
       - name: Configure
         run: cmake -S tools/techbrute -B build/techbrute -DCMAKE_BUILD_TYPE=Release
       - name: Build
@@ -39,6 +45,42 @@ jobs:
       - name: Simulate a failing USB and show techBrute CLI output
         run: |
           sudo env TECHBRUTE_BIN="$GITHUB_WORKSPACE/build/techbrute/techbrute" bash -x tools/techbrute/tests/failing_usb_loop_test.sh
+      - name: Recover the tDE repository with staged multi-pass retries and record diffs
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/techbrute-recovery-diff"
+          sudo env TECHBRUTE_BIN="$GITHUB_WORKSPACE/build/techbrute/techbrute" TDE_REPO="$GITHUB_WORKSPACE/tde-reference" DIFF_OUTPUT="$GITHUB_WORKSPACE/techbrute-recovery-diff" bash -x tools/techbrute/tests/tde_repository_recovery_test.sh
+      - name: Upload recovery hashes and byte-level diffs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: techbrute-multipass-recovery-diff
+          path: techbrute-recovery-diff/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Run catastrophic 99-percent-dead DT106 recovery test
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/techbrute-99pct-report"
+          sudo env TECHBRUTE_BIN="$GITHUB_WORKSPACE/build/techbrute/techbrute" TDE_REPO="$GITHUB_WORKSPACE/tde-reference" CRITICAL_OUTPUT="$GITHUB_WORKSPACE/techbrute-99pct-report" bash -x tools/techbrute/tests/99_percent_dead_dt106_test.sh
+      - name: Upload catastrophic recovery report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: techbrute-99-percent-dead-report
+          path: techbrute-99pct-report/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Test USB disconnect and re-enumeration safety
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/techbrute-usb-disconnect-report"
+          sudo env TECHBRUTE_BIN="$GITHUB_WORKSPACE/build/techbrute/techbrute" TEST_OUTPUT="$GITHUB_WORKSPACE/techbrute-usb-disconnect-report" bash -x tools/techbrute/tests/usb_disconnect_reenumeration_test.sh
+      - name: Upload USB disconnect recovery report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: techbrute-usb-disconnect-report
+          path: techbrute-usb-disconnect-report/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Render actual Qt interface preview
         env:
           QT_QPA_PLATFORM: offscreen

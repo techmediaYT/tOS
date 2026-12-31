@@ -172,6 +172,14 @@ static void verify_destination_not_original_source(const std::string& image,cons
         const auto pos=line.find('=');
         if(pos!=std::string::npos) saved[line.substr(0,pos)]=line.substr(pos+1);
     }
+    if(saved.count("test_mode") && saved["test_mode"]=="1" &&
+       std::getenv("TECHBRUTE_TEST_MODE") && std::string(std::getenv("TECHBRUTE_TEST_MODE"))=="1") {
+        int fsStatus=0;
+        auto fsType=run_capture({"findmnt","-n","-o","FSTYPE","--target",destination.string()},fsStatus);
+        if(fsStatus!=0 || fsType.empty() || trim(fsType.front())!="tmpfs")
+            throw std::runtime_error("TEST MODE REFUSED: virtual-source recovery output must be on tmpfs");
+        return;
+    }
     const auto destinationPath=findmnt_source(destination);
     const auto& destinationDevice=find_device(inventory,destinationPath);
     const auto& physical=physical_device(destinationDevice,inventory);
@@ -197,7 +205,11 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
     if(geteuid()!=0) throw std::runtime_error("imaging requires root; run from trusted tOS Live/tOSERK");
     if(!exists_cmd("ddrescue")) throw std::runtime_error("GNU ddrescue is required (package: gddrescue)");
     auto ds=devices(); const auto& src=find_device(ds,sourcePath);
-    if(src.type!="disk" && src.type!="part") throw std::runtime_error("source must be a whole disk or partition");
+    const char* testModeEnv=std::getenv("TECHBRUTE_TEST_MODE");
+    const bool testVirtualSource=testModeEnv && std::string(testModeEnv)=="1" &&
+        (src.type=="dm" || src.type=="loop");
+    if(src.type!="disk" && src.type!="part" && !testVirtualSource)
+        throw std::runtime_error("source must be a whole disk or partition (loop/dm sources are allowed only in explicit CI test mode)");
     if(src.ro=="1") std::cout<<"Source is already marked read-only.\n";
     fs::path out=imagePath;
     if(out.empty() || out.filename().empty()) throw std::runtime_error("image output must be a file path");
@@ -211,10 +223,12 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
         std::map<std::string,std::string> saved;
         std::ifstream meta(identity); std::string line;
         while(std::getline(meta,line)) { auto pos=line.find('='); if(pos!=std::string::npos) saved[line.substr(0,pos)]=line.substr(pos+1); }
-        const auto& physical=physical_device(src,ds);
+        const Device& physical=testVirtualSource ? src : physical_device(src,ds);
         auto same=[&](const std::string& key,const std::string& now){return saved.count(key) && saved[key]==now;};
         bool stableIdentityMatches=false;
-        if(saved.count("serial") && !saved["serial"].empty())
+        if(testVirtualSource && saved.count("test_mode") && saved["test_mode"]=="1")
+            stableIdentityMatches=same("majmin",src.majmin) && same("path",src.path);
+        else if(saved.count("serial") && !saved["serial"].empty())
             stableIdentityMatches=same("serial",physical.serial);
         else if(saved.count("wwn") && !saved["wwn"].empty())
             stableIdentityMatches=same("wwn",physical.wwn);
@@ -233,15 +247,23 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
     if(major(ss.st_rdev)==major(ps.st_dev) && minor(ss.st_rdev)==minor(ps.st_dev))
         throw std::runtime_error("REFUSED: destination is on the scanned source device");
     std::string destSource=findmnt_source(parent);
-    const Device& destDev=find_device(ds,destSource);
-    std::string srcRoot=root_disk(src,ds), dstRoot=root_disk(destDev,ds);
-    if(srcRoot==dstRoot) throw std::runtime_error("REFUSED: source and destination resolve to the same physical disk");
-    for(const auto& d:ds) {
-        if(d.type!="disk" && d.type!="part") continue;
-        if(root_disk(d,ds)==srcRoot && !d.mounts.empty())
-            throw std::runtime_error("REFUSED: source disk or one of its partitions is mounted/in use ("+d.path+"). Boot tOS Live/tOSERK and retry with the source unmounted.");
+    const Device* destDev=nullptr;
+    if(testVirtualSource) {
+        int fsStatus=0;
+        auto fsType=run_capture({"findmnt","-n","-o","FSTYPE","--target",parent.string()},fsStatus);
+        if(fsStatus!=0 || fsType.empty() || trim(fsType.front())!="tmpfs")
+            throw std::runtime_error("TEST MODE REFUSED: virtual-source images must be written to a tmpfs destination");
+    } else {
+        destDev=&find_device(ds,destSource);
+        std::string srcRoot=root_disk(src,ds), dstRoot=root_disk(*destDev,ds);
+        if(srcRoot==dstRoot) throw std::runtime_error("REFUSED: source and destination resolve to the same physical disk");
+        for(const auto& d:ds) {
+            if(d.type!="disk" && d.type!="part") continue;
+            if(root_disk(d,ds)==srcRoot && !d.mounts.empty())
+                throw std::runtime_error("REFUSED: source disk or one of its partitions is mounted/in use ("+d.path+"). Boot tOS Live/tOSERK and retry with the source unmounted.");
+        }
     }
-    auto dh=smart_health(physical_device(destDev,ds).path);
+    auto dh=testVirtualSource ? std::optional<bool>{} : smart_health(physical_device(*destDev,ds).path);
     if(dh && !*dh) {
         std::cerr<<"CRITICAL WARNING: This drive has signs of critical damage. We recommend to not save the recovered data to this drive.\n";
         throw std::runtime_error("destination SMART health check failed; recovery refused");
@@ -253,7 +275,7 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
     std::cout<<"Destination available: "<<human_size(std::to_string(space.available))<<".\n";
     if(!resumeExisting && space.available<required) throw std::runtime_error("destination does not have enough free space for a full raw image");
     if(resumeExisting && space.available==0) throw std::runtime_error("destination has no free space to continue imaging");
-    auto sh=smart_health(physical_device(src,ds).path);
+    auto sh=testVirtualSource ? std::optional<bool>{} : smart_health(physical_device(src,ds).path);
     if(sh && !*sh) std::cerr<<"WARNING: source SMART health reports failure. Minimize power cycles; imaging will use a low-stress first pass.\n";
     else if(!sh) std::cerr<<"Source SMART health is unknown or unsupported.\n";
     std::cout<<"Source: "<<src.path<<" ("<<human_size(src.size)<<")\nImage: "<<out<<"\nMap: "<<map<<"\n";
@@ -263,33 +285,35 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
     // Persist source identity before imaging so interrupted acquisitions can
     // be resumed only against the same physical device. O_EXCL prevents
     // replacing an existing identity record.
-    const auto& sourcePhysical=physical_device(src,ds);
-    int identityFd=open(identity.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0600);
-    if(identityFd<0) throw std::runtime_error("cannot create source identity record without overwriting: "+identity.string());
-    std::ostringstream identityText;
-    identityText<<"path="<<src.path<<"\n"
-                <<"serial="<<sourcePhysical.serial<<"\n"
-                <<"wwn="<<sourcePhysical.wwn<<"\n"
-                <<"model="<<sourcePhysical.model<<"\n"
-                <<"vendor="<<sourcePhysical.vendor<<"\n"
-                <<"size="<<sourcePhysical.size<<"\n"
-                <<"majmin="<<sourcePhysical.majmin<<"\n";
-    const std::string identityData=identityText.str();
-    ssize_t written=write(identityFd,identityData.data(),identityData.size());
-    bool identityOk=written==static_cast<ssize_t>(identityData.size()) && fsync(identityFd)==0;
-    int closeStatus=close(identityFd);
-    if(!identityOk || closeStatus!=0) throw std::runtime_error("failed to persist source identity record; do not start imaging");
+    if(!resumeExisting) {
+        const Device& sourcePhysical=testVirtualSource ? src : physical_device(src,ds);
+        int identityFd=open(identity.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0600);
+        if(identityFd<0) throw std::runtime_error("cannot create source identity record without overwriting: "+identity.string());
+        std::ostringstream identityText;
+        identityText<<"path="<<src.path<<"\n"
+                    <<"serial="<<sourcePhysical.serial<<"\n"
+                    <<"wwn="<<sourcePhysical.wwn<<"\n"
+                    <<"model="<<sourcePhysical.model<<"\n"
+                    <<"vendor="<<sourcePhysical.vendor<<"\n"
+                    <<"size="<<sourcePhysical.size<<"\n"
+                    <<"majmin="<<sourcePhysical.majmin<<"\n"
+                    <<"test_mode="<<(testVirtualSource?"1":"0")<<"\n";
+        const std::string identityData=identityText.str();
+        ssize_t written=write(identityFd,identityData.data(),identityData.size());
+        bool identityOk=written==static_cast<ssize_t>(identityData.size()) && fsync(identityFd)==0;
+        int closeStatus=close(identityFd);
+        if(!identityOk || closeStatus!=0) throw std::runtime_error("failed to persist source identity record; do not start imaging");
+        }
     int rc=command({"ddrescue","--force","--no-scrape",src.path,out.string(),map.string()});
     if(rc!=0) { std::cerr<<"Initial pass stopped with status "<<rc<<". Re-run the same command to resume from the mapfile.\n"; return rc; }
     std::cout<<"Initial pass complete. The mapfile is retained for resumable follow-up.\n";
-    auto after=smart_health(physical_device(src,ds).path);
+    auto after=testVirtualSource ? std::optional<bool>{} : smart_health(physical_device(src,ds).path);
     if(after && !*after) std::cerr<<"WARNING: source health is failing after the first pass. Consider stopping rather than retrying.\n";
-    if(resumeExisting) { std::cout<<"Resume pass completed. Retry/scraping remains a separate explicit operation.\\n"; return 0; }
-    std::cout<<"Run the retry phase now? It can stress failing media. Type RETRY to continue: "; answer.clear(); std::cin>>answer;
+    std::cout<<"Run the retry phase now? It can stress failing media. Type RETRY to run three ddrescue retry passes: "; answer.clear(); std::cin>>answer;
     if(answer=="RETRY") {
-        auto beforeRetry=smart_health(physical_device(src,ds).path);
+        auto beforeRetry=testVirtualSource ? std::optional<bool>{} : smart_health(physical_device(src,ds).path);
         if(beforeRetry && !*beforeRetry) { std::cerr<<"Retry cancelled: source SMART health is failing. Preserve the current image and mapfile.\n"; return 3; }
-        int rr=command({"ddrescue","--direct","--force","--retry-passes=3",src.path,out.string(),map.string()});
+        int rr=command({"ddrescue","-d","--force","--retry-passes=3",src.path,out.string(),map.string()});
         if(rr!=0) { std::cerr<<"Retry phase stopped with status "<<rr<<"; rerun to resume.\n"; return rr; }
     } else std::cout<<"Retry phase skipped. You can resume later with the same source, image, and mapfile.\n";
     return 0;
