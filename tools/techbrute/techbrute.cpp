@@ -313,7 +313,7 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
     if(answer=="RETRY") {
         auto beforeRetry=testVirtualSource ? std::optional<bool>{} : smart_health(physical_device(src,ds).path);
         if(beforeRetry && !*beforeRetry) { std::cerr<<"Retry cancelled: source SMART health is failing. Preserve the current image and mapfile.\n"; return 3; }
-        int rr=command({"ddrescue","--direct","--force","--retry-passes=3",src.path,out.string(),map.string()});
+        int rr=command({"ddrescue","-d","--force","--retry-passes=3",src.path,out.string(),map.string()});
         if(rr!=0) { std::cerr<<"Retry phase stopped with status "<<rr<<"; rerun to resume.\n"; return rr; }
     } else std::cout<<"Retry phase skipped. You can resume later with the same source, image, and mapfile.\n";
     return 0;
