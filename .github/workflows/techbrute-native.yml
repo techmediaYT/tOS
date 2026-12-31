@@ -36,8 +36,9 @@ jobs:
           tsk_recover -V
           mmls -V
           fsstat -V
-      - name: Simulate a failing USB and verify resumable imaging
-        run: sudo bash tools/techbrute/tests/failing_usb_loop_test.sh
+      - name: Simulate a failing USB and show techBrute CLI output
+        run: |
+          sudo env TECHBRUTE_BIN="$GITHUB_WORKSPACE/build/techbrute/techbrute" bash -x tools/techbrute/tests/failing_usb_loop_test.sh
       - name: Render actual Qt interface preview
         env:
           QT_QPA_PLATFORM: offscreen
