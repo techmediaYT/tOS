@@ -14,7 +14,20 @@ cmake -S tools/techbrute -B build/techbrute -DCMAKE_BUILD_TYPE=Release
 cmake --build build/techbrute --parallel
 ```
 
-### Commands
+### Straightforward workflow
+
+```sh
+sudo techBrute
+sudo techBrute scan
+sudo techBrute scan /dev/sda
+sudo techBrute recover
+sudo techBrute recover /dev/sda
+sudo techBrute -g
+```
+
+With no arguments, techBrute enumerates physical disks, presents detected model/capacity/transport information, lets the user choose a source, and offers a scan or recovery workflow. `recover` prepares the dated session and selects its Images output automatically. `scan` writes diagnostics to the terminal. `-g` is the designated full graphical frontend entry point; the frontend binary is not yet included in this native build, so this switch reports that clearly rather than pretending to launch a GUI.
+
+Advanced/manual commands remain available:
 
 ```sh
 techbrute inventory
@@ -23,12 +36,10 @@ techbrute report /dev/sdX /mnt/recovery/device-report.txt
 sudo techbrute prepare-session /dev/sdX /recovery
 sudo techbrute rescue-image /dev/sdX /mnt/recovery/disk.img
 techbrute inspect-image /mnt/recovery/disk.img
-sudo techbrute filesystem-info /mnt/recovery/disk.img
-sudo techbrute filesystem-info /mnt/recovery/disk.img PARTITION_START_SECTOR
+sudo techbrute filesystem-info /mnt/recovery/disk.img [PARTITION_START_SECTOR]
 sudo techbrute structure-rescue /mnt/recovery/disk.img /mnt/healthy-empty-drive/recovered deleted PARTITION_START_SECTOR
 sudo techbrute deep-rescue /mnt/recovery/disk.img /mnt/healthy-empty-drive/carved
 ```
-
 ### Dated sessions and advanced detection
 
 Prepare a dated, per-device session on a separate healthy recovery disk:
