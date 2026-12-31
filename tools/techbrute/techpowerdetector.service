@@ -1,7 +1,8 @@
 [Unit]
 Description=tOS USB electrical telemetry monitor (techPowerDetector)
 Documentation=file:/usr/local/share/doc/techbrute/TECHPOWERDETECTOR_PROTOCOL.md
-After=local-fs.target
+After=local-fs.target techportbroker.service
+Requires=techportbroker.service
 
 [Service]
 Type=simple
