@@ -23,6 +23,10 @@
 #include <QFileInfo>
 #include <QPainter>
 #include <QLinearGradient>
+#include <QRadialGradient>
+#include <QColor>
+#include <QTextCursor>
+#include <QAbstractItemView>
 #include <QTimer>
 #include <QRegularExpression>
 
