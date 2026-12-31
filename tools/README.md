@@ -1,77 +1,46 @@
-# tOSERK scanner prototype
+# Recovery tooling prototypes
 
-This directory contains the first executable piece of the tOS recovery design:
-a **read-only installation integrity assessor**.
+## tOSERK installation scanner
 
-## Current scope
+`toserkscan.py` is a read-only integrity assessor. It recognizes tOS roots,
+verifies a detached SHA-256 manifest signature using a trusted public key
+supplied by the booted recovery environment, and checks each listed file.
 
-- Recognizes a tOS candidate through `etc/tos-release` with `ID=tos`,
-  `ID=techos`, or `ID=techoperatingsystem`.
-- Verifies a detached SHA-256 manifest signature with OpenSSL and an
-  independently supplied trusted public key.
-- Checks each file listed in the signed manifest.
-- Produces one of three outcomes:
-  - `healthy`: all listed checks pass.
-  - `degraded`: only entries explicitly marked non-critical fail.
-  - `critical`: the trust manifest/signature is invalid or a critical check fails.
-- Emits human-readable or JSON output and exits with status 0/1/3 (2 means no
-  candidate was found).
+It reports:
+- `healthy`: all checks represented by the signed manifest pass.
+- `degraded`: only explicitly non-critical file checks fail.
+- `critical`: the manifest, signature, format, or a critical file check fails.
 
-## Candidate installation format
+It does not prove that the installation is free of unknown malware. It does
+not discover or mount partitions, assess storage hardware, or launch tOSERK.
 
-The candidate root must contain:
+## techBrute storage preflight
 
-- `etc/tos-release`
-- `usr/lib/tos/integrity.manifest.json`
-- `usr/lib/tos/integrity.manifest.sig`
-- Every file named by the manifest
-
-Manifest format:
-
-```json
-{
-  "format": 1,
-  "files": [
-    {
-      "path": "usr/lib/tos/core.bin",
-      "sha256": "64 lowercase hexadecimal characters",
-      "critical": true
-    }
-  ]
-}
-```
-
-The signature is produced over the exact manifest bytes:
+`techbrute.py` is the public CLI entry point. It currently exposes only safe,
+read-only storage inventory and source/destination separation checks:
 
 ```sh
-openssl dgst -sha256 -sign release-private.pem \
-  -out integrity.manifest.sig integrity.manifest.json
+python3 tools/techbrute.py list
+python3 tools/techbrute.py list --json
+python3 tools/techbrute.py check-destination /dev/sda2 /dev/sdb1
 ```
 
-The private signing key must never be shipped in tOSERK or the installed OS.
-The corresponding public key must be embedded in the trusted tOSERK image
-through its image build process. This repository does not yet contain a
-production release key or a signed production manifest.
+The preflight resolves each selected node to a supported physical disk and
+fails closed if the physical parent cannot be established. It rejects source
+and destination partitions on the same physical disk and checks stable
+hardware identity when available. Inventory includes model, transport,
+read-only/removable flags, filesystem identifiers, and mountpoints.
 
-## Usage
+**No imaging, repair, formatting, file carving, or block-device writes are
+implemented yet.** The current tool must not be described as a completed data
+recovery engine. A future imaging engine must use a resumable recovery map,
+keep the source read-only, verify destination capacity and physical-device
+separation, and require explicit confirmation before any write.
 
-Only pass roots that have already been mounted read-only by the trusted
-recovery environment:
+## Tests
+
+Run from the repository root:
 
 ```sh
-python3 tools/toserkscan.py --root /mnt/tos --public-key /usr/share/toserkscan/trust/tos-release.pub.pem
-python3 tools/toserkscan.py --root /mnt/tos --json
+python3 -m unittest discover -s tests -v
 ```
-
-The scanner never mounts devices, writes to candidate installations, repairs,
-formats, or deletes anything. It does not yet discover or mount partitions
-automatically, assess SMART health, or launch a desktop.
-
-## Important limitations
-
-This is a prototype, not a production trust system. Its result covers only the
-files present in the signed manifest. Production use requires a release-key
-provisioning and rotation design, a trusted image build, a complete critical
-file inventory, filesystem and boot-chain checks, storage health assessment,
-and external verification of the tOSERK image before boot. A passing scan does
-not prove the absence of unknown malware.
