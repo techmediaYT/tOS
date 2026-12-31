@@ -19,13 +19,13 @@ if(Qt6Widgets_FOUND)
     # Enable compositor-owned techBlur on Wayland when the Qt Wayland client
     # and private QPA development interfaces are installed. Other platforms
     # retain window opacity and rounded corners without pretending to blur.
-    find_package(Qt6 COMPONENTS WaylandClient QUIET)
+    find_package(Qt6 COMPONENTS WaylandClient WaylandClientPrivate QUIET)
     find_package(Qt6 COMPONENTS GuiPrivate QUIET)
-    if(TARGET Qt6::WaylandClient AND TARGET Qt6::GuiPrivate AND COMMAND qt_generate_wayland_protocol_client_sources)
+    if(TARGET Qt6::WaylandClient AND TARGET Qt6::WaylandClientPrivate AND TARGET Qt6::GuiPrivate AND COMMAND qt_generate_wayland_protocol_client_sources)
         qt_generate_wayland_protocol_client_sources(techbrute-gui FILES
             ${CMAKE_CURRENT_SOURCE_DIR}/tech-blur-v1.xml
         )
-        target_link_libraries(techbrute-gui PRIVATE Qt6::WaylandClient Qt6::GuiPrivate)
+        target_link_libraries(techbrute-gui PRIVATE Qt6::WaylandClient Qt6::WaylandClientPrivate Qt6::GuiPrivate)
         target_compile_definitions(techbrute-gui PRIVATE TECHBRUTE_HAS_TECHBLUR=1)
         message(STATUS "techBrute GUI techBlur integration enabled")
     else()
