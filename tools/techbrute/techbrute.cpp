@@ -33,6 +33,12 @@ struct Device {
     std::string tran, fstype, uuid, mounts, size, ro, rm, majmin;
 };
 
+static std::string trim(std::string s) {
+    auto a=s.find_first_not_of(" \t\r\n");
+    if(a==std::string::npos) return {};
+    auto b=s.find_last_not_of(" \t\r\n");
+    return s.substr(a,b-a+1);
+}
 struct UsbHardwareIdentity {
     std::string vendor_id;
     std::string product_id;
@@ -71,12 +77,6 @@ static UsbHardwareIdentity usb_hardware_identity(const Device& device, bool test
     return {};
 }
 
-static std::string trim(std::string s) {
-    auto a=s.find_first_not_of(" \t\r\n");
-    if(a==std::string::npos) return {};
-    auto b=s.find_last_not_of(" \t\r\n");
-    return s.substr(a,b-a+1);
-}
 static std::map<std::string,std::string> parse_pairs(const std::string& line) {
     std::map<std::string,std::string> out;
     size_t i=0;
@@ -344,7 +344,7 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
                     <<"majmin="<<sourcePhysical.majmin<<"\n"
                     <<"test_mode="<<(testVirtualSource?"1":"0")<<"\n";
         const auto usbId=usb_hardware_identity(sourcePhysical,testVirtualSource).value();
-        identityText<<"usb_hardware_id="<<usbId<<"\\n";
+        identityText<<"usb_hardware_id="<<usbId<<"\n";
         const std::string identityData=identityText.str();
         ssize_t written=write(identityFd,identityData.data(),identityData.size());
         bool identityOk=written==static_cast<ssize_t>(identityData.size()) && fsync(identityFd)==0;
