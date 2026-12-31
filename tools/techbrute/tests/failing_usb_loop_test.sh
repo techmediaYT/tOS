@@ -39,7 +39,21 @@ echo "[fault-test] First pass against virtual failing USB"
 ddrescue --force --no-scrape "/dev/mapper/$dm" "$tmp/recovered.img" "$tmp/recovery.map"
 
 # The mapfile must record that the first pass could not read everything.
-grep -Eq '^[?*/-]' "$tmp/recovery.map" || {
+grep -Eq ' [?/\\*-] || {
+  echo "ddrescue did not record an unreadable range in its mapfile" >&2
+  cat "$tmp/recovery.map" >&2
+  exit 1
+}
+
+echo "[fault-test] Repair the simulated transport, then resume from the same map"
+dmsetup remove "$dm"
+dmsetup create "$dm" --table "0 $sectors linear $loop 0"
+ddrescue --force --retry-passes=1 "/dev/mapper/$dm" "$tmp/recovered.img" "$tmp/recovery.map"
+
+echo "[fault-test] Compare recovered image with the original virtual USB"
+cmp "$tmp/virtual-usb.img" "$tmp/recovered.img"
+echo "PASS: injected read errors were recorded and the resumed image is byte-identical."
+ "$tmp/recovery.map" || {
   echo "ddrescue did not record an unreadable range in its mapfile" >&2
   cat "$tmp/recovery.map" >&2
   exit 1
