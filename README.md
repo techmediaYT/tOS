@@ -24,7 +24,9 @@ sudo cmake --install build/techbrute
 # Configure techPowerDetector ONLY when the board exposes calibrated per-port sensors.
 sudo install -Dm644 /usr/local/etc/techpowerdetector.conf.example /etc/techpowerdetector.conf
 sudoedit /etc/techpowerdetector.conf
+sudo systemd-sysusers /usr/local/lib/sysusers.d/techpowerdetector.sysusers
 sudo systemctl daemon-reload
+sudo systemctl enable --now techportbroker.service
 sudo systemctl enable --now techpowerdetector.service
 
 # Launch the graphical workspace (when Qt 6 Widgets is installed)
@@ -47,11 +49,11 @@ sudo techbrute deep-rescue /path/disk.img /mnt/healthy-empty-drive/carved
 
 ### Electrical fault monitoring — techPowerDetector
 
-Electrical measurements are handled by the **techPowerDetector** daemon, built and installed alongside techBrute. It reads administrator-configured outgoing-voltage/current and incoming-voltage/current sensor attributes from Linux sysfs, checks them against hardware-specific thresholds, optionally consumes a hardware short-circuit flag, and forwards port-scoped JSON events to `/run/techbrute/techpowerdetector.sock`. It never invents measurements, writes to sensor sysfs, or automatically resets/power-cycles a USB port. If the board does not expose calibrated per-port sensors, electrical protection is unavailable and must not be represented as active.
+Electrical measurements are handled by the unprivileged **techPowerDetector** daemon, built and installed alongside techBrute. Privileged port-control requests are routed through the separate root-owned **techPortBroker** service. It reads administrator-configured outgoing-voltage/current and incoming-voltage/current sensor attributes from Linux sysfs, checks them against hardware-specific thresholds, optionally consumes a hardware short-circuit flag, and forwards port-scoped JSON events to `/run/techbrute/techpowerdetector.sock`. It never invents measurements, writes to sensor sysfs, or directly resets/power-cycles a USB port. techBrute can request STATUS, DISABLE_PORT, ENABLE_PORT, RESET_PORT or REENUMERATE through `techbrute port-request`; peer credentials and an operation allowlist separate tPD telemetry from privileged techBrute requests. If the board does not expose calibrated per-port sensors, electrical protection is unavailable and must not be represented as active.
 
 After installing, copy `/usr/local/etc/techpowerdetector.conf.example` to `/etc/techpowerdetector.conf`, replace the example paths and thresholds with values verified for the actual controller/sensors, then enable `techpowerdetector.service`. The daemon refuses incomplete or non-sysfs configurations and latches sensor/electrical faults until an operator inspects the hardware and restarts it. It emits MONITOR_READY and TELEMETRY_OK only while all configured measurements remain within the configured envelope. Physical-device imaging fails closed unless techBrute receives a port-matched MONITOR_READY handshake and continuing TELEMETRY_OK heartbeats. Faults stop ddrescue and preserve the image/mapfile/session.
 
-The receiver contract, units, event names, and hardware configuration requirements are documented in [TECHPOWERDETECTOR_PROTOCOL.md](tools/techbrute/TECHPOWERDETECTOR_PROTOCOL.md). Actual sensor availability, calibration, thresholds, and physical port-control behavior remain board-specific and require hardware validation; the software cannot detect a short circuit unless the hardware exposes a corresponding signal or a validated current limit trips.
+The broker currently denies every physical port operation because no board-specific validated power-switch backend is installed. It latches faults and blocks enable/reset/re-enumeration requests while unsafe. A compromised tPD cannot issue privileged requests or clear latched faults. The broker must own any future hardware-control backend. The receiver contract, units, event names, and hardware configuration requirements are documented in [TECHPOWERDETECTOR_PROTOCOL.md](tools/techbrute/TECHPOWERDETECTOR_PROTOCOL.md). Actual sensor availability, calibration, thresholds, and physical port-control behavior remain board-specific and require hardware validation; the software cannot detect a short circuit unless the hardware exposes a corresponding signal or a validated current limit trips.
 
 ### Live device-failure monitoring
 
