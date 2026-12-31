@@ -26,14 +26,37 @@ trap cleanup EXIT
 dd if=/dev/urandom of="$tmp/virtual-usb.img" bs=1M count=64 status=none
 loop=$(losetup --find --show "$tmp/virtual-usb.img")
 sectors=$(blockdev --getsz "$loop")
-bad_start=8192
-bad_len=32
-bad_end=$((bad_start + bad_len))
-(( sectors > bad_end )) || { echo "test image too small" >&2; exit 1; }
+# Simulate a badly degraded flash device: 16 separated 256 KiB EIO
+# regions (4 MiB / 6.25% of the 64 MiB image), spread across the address
+# space. This remains deterministic and touches only the disposable loop image.
+bad_regions=16
+bad_len=512                    # 512 sectors × 512 bytes = 256 KiB
+bad_stride=6144                # place regions 3 MiB apart
+bad_start=8192                 # first damaged region starts at 4 MiB
+bad_bytes=$((bad_regions * bad_len * 512))
+cursor=0
+table=""
 
-# Make exactly 16 KiB unreadable while all other sectors remain readable.
-dmsetup create "$dm" --table "$(printf '0 %s linear %s 0\n%s %s error\n%s %s linear %s %s' \
-  "$bad_start" "$loop" "$bad_start" "$bad_len" "$bad_end" "$((sectors-bad_end))" "$loop" "$bad_end")"
+for ((i = 0; i < bad_regions; i++)); do
+  start=$((bad_start + i * bad_stride))
+  end=$((start + bad_len))
+  (( sectors > end )) || { echo "test image too small for fault pattern" >&2; exit 1; }
+
+  if (( start > cursor )); then
+    table+=$(printf '%s %s linear %s %s' "$cursor" "$((start-cursor))" "$loop" "$cursor")
+    table+=$'\n'
+  fi
+  table+=$(printf '%s %s error' "$start" "$bad_len")
+  table+=$'\n'
+  cursor=$end
+done
+
+if (( cursor < sectors )); then
+  table+=$(printf '%s %s linear %s %s' "$cursor" "$((sectors-cursor))" "$loop" "$cursor")
+fi
+
+echo "[fault-test] Injecting $bad_regions unreadable regions ($((bad_bytes / 1024 / 1024)) MiB total) across the virtual flash"
+dmsetup create "$dm" --table "$table"
 
 if [[ -x "${TECHBRUTE_BIN:-}" ]]; then
   echo "[techBrute] Live device inventory:"
