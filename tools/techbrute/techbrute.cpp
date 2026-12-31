@@ -233,10 +233,28 @@ static int open_power_event_socket() {
     return fd;
 }
 static int command_monitored(const std::vector<std::string>& args,const std::string& sourcePath,const std::string& expectedUsbId,const std::string& usbPortPath,bool testVirtualSource) {
+    const std::string usbPortToken=fs::path(usbPortPath).filename().string();
     const int powerFd=open_power_event_socket();
     if(powerFd<0 && !testVirtualSource) {
         std::cerr<<"CRITICAL: techPowerDetector is unavailable or its event socket is already owned. Electrical safety telemetry is required before imaging.\n";
         return 125;
+    }
+    auto lastPowerHeartbeat=std::chrono::steady_clock::now();
+    if(!testVirtualSource) {
+        if(usbPortToken.empty()) { close(powerFd); unlink("/run/techbrute/techpowerdetector.sock"); std::cerr<<"CRITICAL: USB port identity is unavailable; techPowerDetector cannot be correlated to this source.\n"; return 125; }
+        bool ready=false;
+        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
+        while(std::chrono::steady_clock::now()<deadline && !ready) {
+            pollfd pfd{powerFd,POLLIN,0};
+            if(poll(&pfd,1,100)>0 && (pfd.revents&POLLIN)) {
+                char payload[4096]; const ssize_t count=recv(powerFd,payload,sizeof(payload)-1,0);
+                if(count>0) { payload[count]='\0';
+                    if(json_string_field(payload,"event")=="MONITOR_READY" && json_string_field(payload,"port")==usbPortToken) ready=true;
+                }
+            }
+        }
+        if(!ready) { close(powerFd); unlink("/run/techbrute/techpowerdetector.sock"); std::cerr<<"CRITICAL: techPowerDetector did not report MONITOR_READY for USB port "<<usbPortToken<<". Imaging was not started.\n"; return 125; }
+        lastPowerHeartbeat=std::chrono::steady_clock::now();
     }
     pid_t pid=fork();
     if(pid<0) return 127;
@@ -252,7 +270,6 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
     int status=0;
     const int kmsgFd=open("/dev/kmsg",O_RDONLY|O_NONBLOCK|O_CLOEXEC);
     if(kmsgFd>=0) (void)lseek(kmsgFd,0,SEEK_END);
-    const std::string usbPortToken=fs::path(usbPortPath).filename().string();
     auto stopForDeviceFailure=[&](const std::string& reason) {
         std::cerr<<"CRITICAL: "<<reason<<" Stopping ddrescue and preserving the image, mapfile and identity record.\n";
         if(kmsgFd>=0) close(kmsgFd);
@@ -281,6 +298,9 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
                 const ssize_t count=recv(powerFd,payload,sizeof(payload)-1,0);
                 if(count>0) {
                     payload[count]='\0';
+                    const auto event=json_string_field(payload,"event");
+                    const auto eventPort=json_string_field(payload,"port");
+                    if(eventPort==usbPortToken && event=="TELEMETRY_OK") lastPowerHeartbeat=std::chrono::steady_clock::now();
                     const auto failure=power_event_failure(payload,usbPortToken);
                     if(!failure.empty()) return stopForDeviceFailure(failure);
                 }
@@ -305,6 +325,7 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
             }
         }
         const auto now=std::chrono::steady_clock::now();
+        if(!testVirtualSource && now-lastPowerHeartbeat>std::chrono::seconds(5)) return stopForDeviceFailure("POWER TELEMETRY LOST — techPowerDetector heartbeat expired; electrical safety cannot be verified.");
         if(!expectedUsbId.empty() && now>=nextIdentityProbe) {
             std::string currentId;
             if(testVirtualSource) {
