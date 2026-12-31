@@ -12,7 +12,7 @@ src_mount="$work/source"
 dest="$work/recovery"
 loop=""
 dm="tbrute_usb_$$"
-replacement="tbrute_reenum_$"
+replacement="tbrute_reenum_$$"
 monitor_dm=""
 event_dm=""
 event_pid=""
@@ -118,7 +118,7 @@ cmp -s "$TEST_OUTPUT/mapfile-after-disconnect" "$dest/recovery.img.map" || { ech
 echo "PASS: changed USB Hardware ID rejected; disconnect state persisted; old node disappeared; new device node rejected for resume."
 # Exercise the active process supervisor: a fake ddrescue child blocks while its block node vanishes.
 # This isolates cancellation/process-group behavior; the preceding scenario uses real ddrescue.
-monitor_dm="tbrute_monitor_$"
+monitor_dm="tbrute_monitor_$$"
 dmsetup create "$monitor_dm" --table "0 $sectors linear $loop 0"
 monitor_src="/dev/mapper/$monitor_dm"
 fakebin="$work/fakebin"
@@ -152,7 +152,7 @@ fi
 echo "PASS: active ddrescue process group stopped on block-node disappearance; mapfile and identity record remained."
 monitor_rescue_pid=""
 # Inject a techPowerDetector electrical event through the test-only virtual-device hook.
-event_dm="tbrute_event_$"
+event_dm="tbrute_event_$$"
 dmsetup create "$event_dm" --table "0 $sectors linear $loop 0"
 event_src="/dev/mapper/$event_dm"
 event_image="$dest/overcurrent.img"
