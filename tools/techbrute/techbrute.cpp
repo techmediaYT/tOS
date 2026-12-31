@@ -257,7 +257,7 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
         lastPowerHeartbeat=std::chrono::steady_clock::now();
     }
     pid_t pid=fork();
-    if(pid<0) return 127;
+    if(pid<0) { if(powerFd>=0) { close(powerFd); unlink("/run/techbrute/techpowerdetector.sock"); } return 127; }
     if(pid==0) {
         setpgid(0,0);
         std::vector<char*> av;
