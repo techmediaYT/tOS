@@ -21,6 +21,8 @@ cmake --build build/techbrute --parallel
 techbrute inventory
 techbrute health /dev/sdX
 sudo techbrute rescue-image /dev/sdX /mnt/recovery/disk.img
+techbrute inspect-image /mnt/recovery/disk.img
+sudo techbrute deep-rescue /mnt/recovery/disk.img /mnt/healthy-empty-drive/recovered
 ```
 
 The inventory reports block devices, sizes, model/vendor, transport,
