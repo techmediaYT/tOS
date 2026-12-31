@@ -7,6 +7,9 @@
 #include <cstring>
 #include <cctype>
 #include <ctime>
+#include <csignal>
+#include <chrono>
+#include <thread>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -39,6 +42,44 @@ static std::string trim(std::string s) {
     auto b=s.find_last_not_of(" \t\r\n");
     return s.substr(a,b-a+1);
 }
+struct UsbHardwareIdentity {
+    std::string vendor_id;
+    std::string product_id;
+    std::string value() const {
+        if(vendor_id.empty() || product_id.empty()) return {};
+        return vendor_id + ":" + product_id;
+    }
+};
+static std::string read_sysfs_value(const fs::path& path) {
+    std::ifstream in(path);
+    std::string value;
+    if(in && std::getline(in,value)) return trim(value);
+    return {};
+}
+static UsbHardwareIdentity usb_hardware_identity(const Device& device, bool testVirtualSource=false) {
+    if(testVirtualSource) {
+        const char* injected=std::getenv("TECHBRUTE_TEST_USB_HARDWARE_ID");
+        if(injected) {
+            std::string id=injected;
+            auto colon=id.find(':');
+            if(colon!=std::string::npos)
+                return {id.substr(0,colon),id.substr(colon+1)};
+        }
+        return {};
+    }
+    std::error_code ec;
+    fs::path node=fs::canonical(fs::path("/sys/class/block")/device.name/"device",ec);
+    if(ec) return {};
+    // USB storage commonly exposes idVendor/idProduct on the parent USB
+    // device, one or two levels above the SCSI/interface node.
+    for(fs::path current=node; !current.empty() && current!=current.root_path(); current=current.parent_path()) {
+        auto vid=read_sysfs_value(current/"idVendor");
+        auto pid=read_sysfs_value(current/"idProduct");
+        if(!vid.empty() && !pid.empty()) return {vid,pid};
+    }
+    return {};
+}
+
 static std::map<std::string,std::string> parse_pairs(const std::string& line) {
     std::map<std::string,std::string> out;
     size_t i=0;
@@ -120,24 +161,103 @@ static int command(const std::vector<std::string>& args) {
     if(pid==0) { std::vector<char*> av; for(const auto& a:args) av.push_back(const_cast<char*>(a.c_str())); av.push_back(nullptr); execvp(av[0],av.data()); _exit(127); }
     int st=0; waitpid(pid,&st,0); return WIFEXITED(st)?WEXITSTATUS(st):128;
 }
-static bool exists_cmd(const char* name) {
-    const char* path=getenv("PATH"); if(!path) return false; std::stringstream ss(path); std::string d;
-    while(std::getline(ss,d,':')) if(access((d+"/"+name).c_str(),X_OK)==0) return true;
+static int command_monitored(const std::vector<std::string>& args,const std::string& sourcePath) {
+    pid_t pid=fork();
+    if(pid<0) return 127;
+    if(pid==0) {
+        setpgid(0,0);
+        std::vector<char*> av;
+        for(const auto& a:args) av.push_back(const_cast<char*>(a.c_str()));
+        av.push_back(nullptr);
+        execvp(av[0],av.data());
+        _exit(127);
+    }
+    setpgid(pid,pid);
+    int status=0;
+    auto stopForDeviceFailure=[&](const std::string& reason) {
+        std::cerr<<"CRITICAL: "<<reason<<" Stopping ddrescue and preserving the image, mapfile and identity record.\\n";
+        kill(-pid,SIGTERM);
+        for(int i=0;i<20;++i) {
+            if(waitpid(pid,&status,WNOHANG)==pid) return 125;
+            usleep(50000);
+        }
+        kill(-pid,SIGKILL);
+        while(waitpid(pid,&status,0)<0 && errno==EINTR) {}
+        return 125;
+    };
+    auto nextProbe=std::chrono::steady_clock::now();
+    for(;;) {
+        pid_t done=waitpid(pid,&status,WNOHANG);
+        if(done==pid) return WIFEXITED(status)?WEXITSTATUS(status):128;
+        if(done<0 && errno!=EINTR) return 128;
+        struct stat sourceStat{};
+        if(stat(sourcePath.c_str(),&sourceStat)!=0 || !S_ISBLK(sourceStat.st_mode))
+            return stopForDeviceFailure("DEVICE DISCONNECTED — the storage block node disappeared during imaging.");
+        const auto now=std::chrono::steady_clock::now();
+        if(now>=nextProbe) {
+            // Bounded read-only capacity ioctl: no extra media-sector reads.
+            int probeStatus=command({"timeout","3s","blockdev","--getsize64",sourcePath});
+            if(probeStatus!=0)
+                return stopForDeviceFailure("DEVICE NOT RESPONDING — the block node exists, but a bounded storage-control request failed or timed out.");
+            nextProbe=now+std::chrono::seconds(5);
+        }
+        usleep(100000);
+    }
+}
+static bool usb_hardware_id_present(const std::string& id) {
+    auto colon=id.find(':');
+    if(colon==std::string::npos) return false;
+    std::string wanted=id;
+    std::transform(wanted.begin(),wanted.end(),wanted.begin(),[](unsigned char x){return (char)std::tolower(x);});
+    std::error_code ec;
+    for(const auto& entry:fs::directory_iterator("/sys/bus/usb/devices",ec)) {
+        auto vid=read_sysfs_value(entry.path()/"idVendor");
+        auto pid=read_sysfs_value(entry.path()/"idProduct");
+        if(vid.empty() || pid.empty()) continue;
+        std::string found=vid+":"+pid;
+        std::transform(found.begin(),found.end(),found.begin(),[](unsigned char x){return (char)std::tolower(x);});
+        if(found==wanted) return true;
+    }
     return false;
 }
-static std::optional<bool> smart_health(const std::string& dev) {
-    if(!exists_cmd("smartctl")) return std::nullopt;
-    int st=0;
-    auto lines=run_capture({"smartctl","-j","-H",dev},st);
-    std::string json; for(const auto& line:lines) json+=line;
-    // smartctl exit bits 0-2 indicate command/open/communication errors;
-    // bit 3 indicates failing SMART health. Higher bits are warnings.
-    if(st & 0x08) return false;
-    if(st & 0x07) return std::nullopt;
-    std::smatch match;
-    static const std::regex passed(R"("smart_status"\s*:\s*\{[^}]*"passed"\s*:\s*(true|false))");
-    if(std::regex_search(json,match,passed)) return match[1].str()=="true";
-    return std::nullopt;
+static int device_state(const std::string& blockPath,const std::optional<std::string>& expectedUsbId) {
+    struct stat st{};
+    if(stat(blockPath.c_str(),&st)!=0 || !S_ISBLK(st.st_mode)) {
+        if(expectedUsbId && usb_hardware_id_present(*expectedUsbId)) {
+            std::cerr<<"CRITICAL: DEVICE DETECTED — STORAGE UNAVAILABLE. USB Hardware ID "<<*expectedUsbId
+                     <<" is still enumerated, but "<<blockPath<<" is absent. Do not retry I/O; preserve the recovery session.\n";
+            return 3;
+        }
+        std::cerr<<"CRITICAL: DEVICE DISCONNECTED. No storage block node is available at "<<blockPath<<". Preserve the recovery session.\n";
+        return 3;
+    }
+    if(!exists_cmd("timeout") || !exists_cmd("blockdev")) {
+        std::cerr<<"DEVICE DETECTED — communication health cannot be tested (timeout and blockdev are required).\n";
+        return 2;
+    }
+    int status=0;
+    auto result=run_capture({"timeout","3s","blockdev","--getsize64",blockPath},status);
+    if(status!=0 || result.empty()) {
+        std::cerr<<"CRITICAL: DEVICE NOT RESPONDING. The block node exists, but a bounded storage-capacity request failed or timed out. Stop recovery I/O and preserve the session.\n";
+        return 4;
+    }
+    std::cout<<"DEVICE DETECTED — STORAGE RESPONDING. Capacity: "<<trim(result.front())<<" bytes.\n";
+    if(expectedUsbId) {
+        const auto ds=devices();
+        const auto& d=find_device(ds,blockPath);
+        const auto actual=usb_hardware_identity(d).value();
+        if(actual.empty()) {
+            std::cerr<<"WARNING: USB Hardware ID could not be verified; do not treat this as proof of identity.\n";
+            return 2;
+        }
+        if(actual!=*expectedUsbId) {
+            std::cerr<<"CRITICAL: DEVICE IDENTITY CHANGED. Expected "<<*expectedUsbId<<", detected "<<actual
+                     <<". The controller may have changed mode or the device may have suffered hardware failure. Recovery resume is unsafe.\n";
+            return 5;
+        }
+        std::cout<<"USB Hardware ID verified: "<<actual<<"\n";
+    }
+    return 0;
 }
 static int inventory() {
     auto ds=devices();
@@ -225,6 +345,13 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
         while(std::getline(meta,line)) { auto pos=line.find('='); if(pos!=std::string::npos) saved[line.substr(0,pos)]=line.substr(pos+1); }
         const Device& physical=testVirtualSource ? src : physical_device(src,ds);
         auto same=[&](const std::string& key,const std::string& now){return saved.count(key) && saved[key]==now;};
+        const auto currentUsbId=usb_hardware_identity(physical,testVirtualSource).value();
+        if(saved.count("usb_hardware_id") && !saved["usb_hardware_id"].empty()) {
+            if(currentUsbId.empty())
+                throw std::runtime_error("DEVICE IDENTITY UNVERIFIED: the original USB Hardware ID (VID:PID) was recorded, but the reconnected device does not expose a verifiable USB Hardware ID. Recovery remains suspended.");
+            if(currentUsbId!=saved["usb_hardware_id"])
+                throw std::runtime_error("DEVICE IDENTITY CHANGED: expected USB Hardware ID "+saved["usb_hardware_id"]+", detected "+currentUsbId+". The device may have entered controller recovery/bootloader mode or suffered hardware failure. Recovery remains suspended; do not resume against this device.");
+        }
         bool stableIdentityMatches=false;
         if(testVirtualSource && saved.count("test_mode") && saved["test_mode"]=="1")
             stableIdentityMatches=same("majmin",src.majmin) && same("path",src.path);
@@ -298,13 +425,15 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
                     <<"size="<<sourcePhysical.size<<"\n"
                     <<"majmin="<<sourcePhysical.majmin<<"\n"
                     <<"test_mode="<<(testVirtualSource?"1":"0")<<"\n";
+        const auto usbId=usb_hardware_identity(sourcePhysical,testVirtualSource).value();
+        identityText<<"usb_hardware_id="<<usbId<<"\n";
         const std::string identityData=identityText.str();
         ssize_t written=write(identityFd,identityData.data(),identityData.size());
         bool identityOk=written==static_cast<ssize_t>(identityData.size()) && fsync(identityFd)==0;
         int closeStatus=close(identityFd);
         if(!identityOk || closeStatus!=0) throw std::runtime_error("failed to persist source identity record; do not start imaging");
         }
-    int rc=command({"ddrescue","--force","--no-scrape",src.path,out.string(),map.string()});
+    int rc=command_monitored({"ddrescue","--force","--no-scrape",src.path,out.string(),map.string()},src.path);
     if(rc!=0) { std::cerr<<"Initial pass stopped with status "<<rc<<". Re-run the same command to resume from the mapfile.\n"; return rc; }
     std::cout<<"Initial pass complete. The mapfile is retained for resumable follow-up.\n";
     auto after=testVirtualSource ? std::optional<bool>{} : smart_health(physical_device(src,ds).path);
@@ -313,7 +442,7 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
     if(answer=="RETRY") {
         auto beforeRetry=testVirtualSource ? std::optional<bool>{} : smart_health(physical_device(src,ds).path);
         if(beforeRetry && !*beforeRetry) { std::cerr<<"Retry cancelled: source SMART health is failing. Preserve the current image and mapfile.\n"; return 3; }
-        int rr=command({"ddrescue","-d","--force","--retry-passes=3",src.path,out.string(),map.string()});
+        int rr=command_monitored({"ddrescue","-d","--force","--retry-passes=3",src.path,out.string(),map.string()},src.path);
         if(rr!=0) { std::cerr<<"Retry phase stopped with status "<<rr<<"; rerun to resume.\n"; return rr; }
     } else std::cout<<"Retry phase skipped. You can resume later with the same source, image, and mapfile.\n";
     return 0;
@@ -751,7 +880,7 @@ static int launch_gui() {
 
 static void usage() {
     std::cout<<"techBrute — automatic storage detection and data recovery\n\n"
-      <<"Usage:\n  sudo techBrute                 (auto-detect and interactive workflow)\n  sudo techBrute recover [/dev/sdX] [recovery-root]\n  sudo techBrute scan [/dev/sdX]\n  sudo techBrute resume /dev/sdX /path/disk.img\n  techbrute status /path/disk.img\n  techbrute partition-map /path/disk.img [report.txt]\n  sudo techBrute -g              (full graphical interface)\n  techbrute inventory\n  techbrute health /dev/sdX\n  techbrute report /dev/sdX [report.txt]\n  sudo techbrute prepare-session /dev/sdX /recovery\n"
+      <<"Usage:\n  sudo techBrute                 (auto-detect and interactive workflow)\n  sudo techBrute recover [/dev/sdX] [recovery-root]\n  sudo techBrute scan [/dev/sdX]\n  sudo techBrute resume /dev/sdX /path/disk.img\n  techbrute status /path/disk.img\n  techbrute partition-map /path/disk.img [report.txt]\n  sudo techBrute -g              (full graphical interface)\n  techbrute inventory\n  techbrute device-state /dev/sdX [expected-VID:PID]\n  techbrute health /dev/sdX\n  techbrute report /dev/sdX [report.txt]\n  sudo techbrute prepare-session /dev/sdX /recovery\n"
       <<"  techbrute rescue-image /dev/sdX /path/on/other-drive/disk.img\n"
       <<"  techbrute filesystem-info /path/disk.img [partition-start-sector]\n"
       <<"  sudo techbrute structure-rescue /path/disk.img /mnt/healthy/recovered [deleted|allocated|all] [partition-start-sector]\n"
@@ -769,6 +898,8 @@ int main(int argc,char** argv) {
         if(cmd=="--help" || cmd=="-h" || cmd=="help") { usage(); return 0; }
         if(cmd=="-g" || cmd=="--gui") return launch_gui();
         if(cmd=="inventory") return inventory();
+        if(cmd=="device-state" && (argc==3 || argc==4)) return device_state(argv[2],argc==4?std::optional<std::string>(argv[3]):std::nullopt);
+        if(cmd=="device-state") throw std::runtime_error("usage: techbrute device-state /dev/sdX [expected-VID:PID]");
         if(cmd=="scan" && argc==2) { auto ds=devices(); const auto& src=choose_source(ds); return report_device(src.path,std::nullopt); }
         if(cmd=="scan" && argc==3) return report_device(argv[2],std::nullopt);
         if(cmd=="recover" && argc<=4) {

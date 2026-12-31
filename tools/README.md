@@ -29,13 +29,14 @@ sudo techBrute recover /dev/sda
 sudo techBrute -g
 ```
 
-With no arguments, techBrute enumerates physical disks, presents detected model/capacity/transport information, lets the user choose a source, and offers a scan or recovery workflow. `recover` prepares the dated session and selects its Images output automatically. `scan` writes diagnostics to the terminal. `-g` launches the native Qt 6 graphical workspace when `techbrute-gui` is installed. The GUI reads inventory and runs diagnostics/recovery through the same `techbrute` executable, preserving the CLI engine's source/destination validation and confirmation flow. Build `techbrute-gui` with Qt 6 Widgets development files (`qt6-base-dev`). For compositor-owned techBlur on Wayland, also install `qt6-wayland-dev` and `qt6-base-private-dev`; the GUI then requests the techBlur protocol over its actual Wayland surface. The whole window uses 70% opacity and rounded corners. If techBlur is unavailable from the compositor, the client leaves blur unapplied rather than faking it. The GUI currently provides the overview, device inventory, diagnostic output, destination selection, and initial disk-imaging workflow. It is not yet a full recovery browser and does not implement live USB event monitoring or the independent tRE recovery compositor.
+With no arguments, techBrute enumerates physical disks, presents detected model/capacity/transport information, lets the user choose a source, and offers a scan or recovery workflow. `recover` prepares the dated session and selects its Images output automatically. `scan` writes diagnostics to the terminal. `-g` launches the native Qt 6 graphical workspace when `techbrute-gui` is installed. The GUI reads inventory and runs diagnostics/recovery through the same `techbrute` executable, preserving the CLI engine's source/destination validation and confirmation flow. Build `techbrute-gui` with Qt 6 Widgets development files (`qt6-base-dev`). For compositor-owned techBlur on Wayland, also install `qt6-wayland-dev` and `qt6-base-private-dev`; the GUI then requests the techBlur protocol over its actual Wayland surface. The whole window uses 70% opacity and rounded corners. If techBlur is unavailable from the compositor, the client leaves blur unapplied rather than faking it. The GUI currently provides the overview, device inventory, diagnostic output, destination selection, and initial disk-imaging workflow. It is not yet a full recovery browser and does not yet implement full live USB event monitoring in the GUI or the independent tRE recovery compositor.
 
 Advanced/manual commands remain available:
 
 ```sh
 techbrute inventory
 techbrute health /dev/sdX
+techbrute device-state /dev/sdX [expected-VID:PID]
 techbrute report /dev/sdX /mnt/recovery/device-report.txt
 sudo techbrute prepare-session /dev/sdX /recovery
 sudo techbrute rescue-image /dev/sdX /mnt/recovery/disk.img
@@ -58,6 +59,11 @@ This creates `/recovery/techBrute/YYYY-MM-DD/dev/sdX/` with `Images/`, `Logs/`, 
 
 Run a standalone diagnostic report with `techbrute report /dev/sdX [report.txt]`. Detection is best-effort: missing permissions/tools are reported as unavailable. Metadata anomalies are not proof of counterfeit capacity; techBrute deliberately does not run destructive capacity tests on the source.
 
+### Real hardware failure detection
+
+This functionality is part of the installed Linux CLI, not just the virtual-device test. `techbrute device-state /dev/sdX [expected-VID:PID]` checks whether the block node exists, makes a bounded read-only capacity request, and can compare the current USB VID:PID against the expected value. USB identity is read from the real sysfs USB-device ancestry; resume also compares the recorded USB Hardware ID before starting ddrescue. During imaging, techBrute watches for the block node disappearing and checks the bounded block-capacity ioctl every five seconds. On disconnect or failed communication check it terminates the ddrescue process group and preserves the raw image, mapfile, and source identity record.
+
+A missing block node with the original USB ID still present is reported as storage unavailable; a missing USB ID and block node is reported as disconnected. A present block node whose bounded capacity request fails is reported as not responding. These observations cannot by themselves establish electrical damage, a short circuit, or overcurrent. techBrute does not automatically power-cycle or reset a USB port. Test-only environment-variable identity injection is accepted only for explicitly enabled virtual-device test mode.
 ### Recovery workflow
 
 1. Inventory source and destination devices with techbrute inventory; inspect SMART data with techbrute health /dev/DEVICE.

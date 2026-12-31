@@ -45,11 +45,14 @@ sectors=$(blockdev --getsz "$loop")
 dmsetup create "$dm" --table "0 $sectors delay $loop 0 20"
 src="/dev/mapper/$dm"
 echo "[disconnect-test] disposable virtual USB: $src ($sectors sectors)"
+# Exercise the installed CLI state probe against a real Linux block interface (dm test node).
+"$TECHBRUTE_BIN" device-state "$src" >"$TEST_OUTPUT/device-state-responsive.log" 2>&1
+ grep -q "DEVICE DETECTED — STORAGE RESPONDING" "$TEST_OUTPUT/device-state-responsive.log" || { cat "$TEST_OUTPUT/device-state-responsive.log"; echo "FAIL: device-state did not report a responsive block device"; exit 1; }
 udevadm monitor --kernel --udev --subsystem-match=block >"$udev_log" 2>&1 &
 monitor_pid=$!
 sleep 1
 # Start techBrute itself. The recovery image, mapfile and identity record live on tmpfs.
-printf 'RECOVER\nRETRY\n' | env TECHBRUTE_TEST_MODE=1 "$TECHBRUTE_BIN" rescue-image "$src" "$dest/recovery.img" >"$TEST_OUTPUT/techbrute-interrupted.log" 2>&1 &
+printf 'RECOVER\nRETRY\n' | env TECHBRUTE_TEST_MODE=1 TECHBRUTE_TEST_USB_HARDWARE_ID=0951:1666 "$TECHBRUTE_BIN" rescue-image "$src" "$dest/recovery.img" >"$TEST_OUTPUT/techbrute-interrupted.log" 2>&1 &
 rescue_pid=$!
 for _ in $(seq 1 100); do
   [[ -s "$dest/recovery.img.map" ]] && break
@@ -71,6 +74,17 @@ set -e
 rescue_pid=""
 cat "$TEST_OUTPUT/techbrute-interrupted.log"
 echo "[disconnect-test] interrupted techBrute exit=$rescue_rc"
+# Prove that a still-present storage node reporting a different USB VID:PID
+# is rejected before any resume I/O is attempted.
+set +e
+printf 'RECOVER\n' | env TECHBRUTE_TEST_MODE=1 TECHBRUTE_TEST_USB_HARDWARE_ID=0951:1667 timeout 15s "$TECHBRUTE_BIN" resume "$src" "$dest/recovery.img" >"$TEST_OUTPUT/hardware-id-change.log" 2>&1
+hardware_id_rc=$?
+set -e
+cat "$TEST_OUTPUT/hardware-id-change.log"
+if [[ $hardware_id_rc -eq 0 ]] || ! grep -q "DEVICE IDENTITY CHANGED" "$TEST_OUTPUT/hardware-id-change.log"; then
+  echo "FAIL: techBrute did not identify and reject a changed USB Hardware ID"
+  exit 1
+fi
 [[ -s "$dest/recovery.img.map" ]] || { echo "FAIL: mapfile was lost after disconnect"; exit 1; }
 [[ -s "$dest/recovery.img.techbrute-source" ]] || { echo "FAIL: source identity record was lost"; exit 1; }
 cp "$dest/recovery.img.map" "$TEST_OUTPUT/mapfile-after-disconnect"
@@ -93,5 +107,5 @@ if [[ $resume_rc -eq 0 ]] || ! grep -qi "source identity" "$TEST_OUTPUT/re-enume
   exit 1
 fi
 cmp -s "$TEST_OUTPUT/mapfile-after-disconnect" "$dest/recovery.img.map" || { echo "FAIL: mapfile changed during rejected re-enumeration"; exit 1; }
-echo "PASS: disconnect caused I/O failure; image/map/identity persisted; old node disappeared; new node was rejected for resume."
+echo "PASS: changed USB Hardware ID rejected; disconnect state persisted; old node disappeared; new device node rejected for resume."
 echo "LIMITATION: this is a block-layer disconnect/re-enumeration simulation, not physical USB bus removal or power cycling."
