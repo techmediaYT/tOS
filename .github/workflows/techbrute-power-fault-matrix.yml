@@ -34,6 +34,12 @@ jobs:
           test -x build/techbrute/techpowerdetector
           test -x build/techbrute/techportbroker
 
+      - name: Test tPD signal, service and OOM termination handling
+        run: |
+          python3 tools/techbrute/tests/techbrute_tpd_termination_test.py
+          cmake --build build/techbrute --target techpowerdetector-exit-notify --parallel 2
+          test -x build/techbrute/techpowerdetector-exit-notify
+
       - name: Compile isolated tPD sensor evaluator test
         run: |
           g++ -std=c++17 -pthread tools/techbrute/tests/techpowerdetector_sensor_test.cpp -o /tmp/techpowerdetector-sensor-test
