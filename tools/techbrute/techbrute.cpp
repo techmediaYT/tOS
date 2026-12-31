@@ -504,9 +504,73 @@ static int prepare_session(const std::string& sourcePath,const std::string& reco
     return 0;
 }
 
+
+static std::vector<Device> physical_disks() {
+    auto ds=devices();
+    std::vector<Device> out;
+    for(const auto& d:ds) if(d.type=="disk") out.push_back(d);
+    return out;
+}
+static const Device& choose_source(const std::vector<Device>& ds) {
+    std::vector<const Device*> choices;
+    for(const auto& d:ds) if(d.type=="disk") choices.push_back(&d);
+    if(choices.empty()) throw std::runtime_error("no physical disks detected");
+    std::cout<<"\nDetected storage devices:\n";
+    for(size_t i=0;i<choices.size();++i) {
+        const auto& d=*choices[i];
+        std::cout<<"  "<<(i+1)<<") "<<d.path<<"  "<<human_size(d.size)
+                 <<"  "<<d.vendor<<" "<<d.model<<"  "<<d.tran
+                 <<(d.rm=="1"?" [removable]":"")<<"\n";
+    }
+    std::cout<<"Select a source device number (0 to cancel): ";
+    size_t n=0; if(!(std::cin>>n) || n==0 || n>choices.size())
+        throw std::runtime_error("device selection cancelled or invalid");
+    return *choices[n-1];
+}
+static int interactive() {
+    auto ds=devices();
+    const auto& src=choose_source(ds);
+    std::cout<<"\nSelected "<<src.path<<" ("<<human_size(src.size)<<")\n"
+             <<"  1) Scan and generate diagnostics\n"
+             <<"  2) Recover (create/resume a disk image)\n"
+             <<"  0) Cancel\nChoice: ";
+    int choice=0; if(!(std::cin>>choice) || choice==0) return 1;
+    if(choice==1) return report_device(src.path,std::nullopt);
+    if(choice!=2) throw std::runtime_error("invalid workflow selection");
+    std::string root;
+    std::cout<<"Recovery destination root [ /recovery ]: ";
+    std::getline(std::cin>>std::ws,root);
+    if(root.empty()) root="/recovery";
+    int prep=prepare_session(src.path,root);
+    if(prep!=0) return prep;
+    std::time_t now=std::time(nullptr); std::tm local{};
+    if(!localtime_r(&now,&local)) throw std::runtime_error("cannot determine local date");
+    char date[16]{}; std::strftime(date,sizeof(date),"%Y-%m-%d",&local);
+    fs::path image=fs::path(root)/"techBrute"/date/"dev"/src.name/"Images"/(src.name+".img");
+    std::cout<<"\nImage will be saved to "<<image<<"\n";
+    return rescue(src.path,image.string());
+}
+static int recover_automatic(const std::string& sourcePath,const std::string& root) {
+    auto ds=devices();
+    const auto& src=find_device(ds,sourcePath);
+    if(src.type!="disk") throw std::runtime_error("recover currently expects a whole physical disk; use scan for partition-level diagnostics");
+    int prep=prepare_session(src.path,root);
+    if(prep!=0) return prep;
+    std::time_t now=std::time(nullptr); std::tm local{};
+    if(!localtime_r(&now,&local)) throw std::runtime_error("cannot determine local date");
+    char date[16]{}; std::strftime(date,sizeof(date),"%Y-%m-%d",&local);
+    fs::path image=fs::path(root)/"techBrute"/date/"dev"/src.name/"Images"/(src.name+".img");
+    return rescue(src.path,image.string());
+}
+static int launch_gui() {
+    if(!exists_cmd("techbrute-gui"))
+        throw std::runtime_error("the full graphical frontend is not built/installed yet; -g is reserved for the shared-engine GUI and will not silently fall back to a different interface");
+    return command({"techbrute-gui"});
+}
+
 static void usage() {
-    std::cout<<"techBrute — storage diagnostics and data recovery\n\n"
-      <<"Usage:\n  techbrute inventory\n  techbrute health /dev/sdX\n  techbrute report /dev/sdX [report.txt]\n  sudo techbrute prepare-session /dev/sdX /recovery\n"
+    std::cout<<"techBrute — automatic storage detection and data recovery\n\n"
+      <<"Usage:\n  sudo techBrute                 (auto-detect and interactive workflow)\n  sudo techBrute recover [/dev/sdX] [recovery-root]\n  sudo techBrute scan [/dev/sdX]\n  sudo techBrute resume\n  sudo techBrute status\n  sudo techBrute -g              (full graphical interface)\n  techbrute inventory\n  techbrute health /dev/sdX\n  techbrute report /dev/sdX [report.txt]\n  sudo techbrute prepare-session /dev/sdX /recovery\n"
       <<"  techbrute rescue-image /dev/sdX /path/on/other-drive/disk.img\n"
       <<"  techbrute filesystem-info /path/disk.img [partition-start-sector]\n"
       <<"  sudo techbrute structure-rescue /path/disk.img /mnt/healthy/recovered [deleted|allocated|all] [partition-start-sector]\n"
@@ -519,10 +583,19 @@ static void usage() {
 }
 int main(int argc,char** argv) {
     try {
-        if(argc<2) { usage(); return 0; }
+        if(argc<2) return interactive();
         std::string cmd=argv[1];
         if(cmd=="--help" || cmd=="-h" || cmd=="help") { usage(); return 0; }
+        if(cmd=="-g" || cmd=="--gui") return launch_gui();
         if(cmd=="inventory") return inventory();
+        if(cmd=="scan" && argc==2) { auto ds=devices(); const auto& src=choose_source(ds); return report_device(src.path,std::nullopt); }
+        if(cmd=="scan" && argc==3) return report_device(argv[2],std::nullopt);
+        if(cmd=="recover" && argc<=4) {
+            if(argc==2) { auto ds=devices(); const auto& src=choose_source(ds); return recover_automatic(src.path,argc==4?argv[3]:"/recovery"); }
+            return recover_automatic(argv[2],argc==4?argv[3]:"/recovery");
+        }
+        if(cmd=="resume") throw std::runtime_error("resume discovery is not implemented yet; use rescue-image with the original source, image, and .map paths");
+        if(cmd=="status") throw std::runtime_error("session status discovery is not implemented yet");
         if(cmd=="prepare-session" && argc==4) return prepare_session(argv[2],argv[3]);
         if(cmd=="health" && argc==3) return health(argv[2]);
         if(cmd=="report" && (argc==3 || argc==4)) return report_device(argv[2],argc==4?std::optional<std::string>(argv[3]):std::nullopt);
