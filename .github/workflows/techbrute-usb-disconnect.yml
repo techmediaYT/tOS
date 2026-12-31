@@ -32,12 +32,12 @@ jobs:
       - name: Smoke-test techPowerDetector fail-closed configuration
         run: |
           build/techbrute/techpowerdetector --help
-          printf '# intentionally empty: no physical sensors configured\\n' > /tmp/techpowerdetector-empty.conf
+          printf '# intentionally empty: no physical sensors configured\n' > /tmp/techpowerdetector-empty.conf
           if build/techbrute/techpowerdetector --config /tmp/techpowerdetector-empty.conf --validate-config > /tmp/techpowerdetector-config.log 2>&1; then
             echo "FAIL: detector accepted an empty sensor configuration"
             exit 1
           fi
-          grep -q "no \\[port X-Y\\] sensor sections configured" /tmp/techpowerdetector-config.log
+          grep -Fq 'no [port X-Y] sensor sections configured' /tmp/techpowerdetector-config.log
           cat /tmp/techpowerdetector-config.log
 
       - name: Run USB disconnect and re-enumeration test
