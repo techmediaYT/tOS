@@ -662,7 +662,7 @@ static int deep_rescue(const std::string& image,const std::string& destination,b
         if(answer!="CARVE") { std::cout<<"Cancelled.\n"; return 1; }
     }
     const auto log=logPath ? *logPath : (dest/"PhotoRec.log").string();
-    return command_to_file({"photorec","/logname",log,"/d",dest.string(),"/cmd",image,"options,fileopt,everything,enable,search"},
+    return command_to_file({"photorec","/logname",log,"/d",dest.string(),"/cmd",image,"partition_none,options,fileopt,everything,enable,search"},
                            logPath ? fs::path(log+".stdout") : dest/"PhotoRec.stdout.log");
 }
 
@@ -724,6 +724,88 @@ static int structure_rescue(const std::string& image,const std::string& destinat
 
 
 
+struct RecoveryMapSummary { unsigned long long rescued=0,bad=0,nonTrimmed=0,nonScraped=0,nonTried=0; };
+static RecoveryMapSummary summarize_mapfile(const fs::path& map) {
+    RecoveryMapSummary result; std::ifstream in(map); std::string line;
+    while(std::getline(in,line)) {
+        if(line.empty() || line[0]==35) continue;
+        std::istringstream row(line); std::string pos,size,state;
+        if(!(row>>pos>>size>>state) || pos.rfind("0x",0)!=0 || size.rfind("0x",0)!=0 || state.size()!=1) continue;
+        unsigned long long bytes=0;
+        try { bytes=std::stoull(size,nullptr,16); } catch(...) { continue; }
+        if(state=="+") result.rescued+=bytes;
+        else if(state=="-") result.bad+=bytes;
+        else if(state=="*") result.nonTrimmed+=bytes;
+        else if(state=="/") result.nonScraped+=bytes;
+        else if(state=="?") result.nonTried+=bytes;
+    }
+    return result;
+}
+static int run_full_recovery_methods(const std::string& image,const fs::path& session) {
+    struct Part { unsigned long long start=0,length=0; std::string description; };
+    std::vector<Part> parts;
+    if(exists_cmd("mmls")) {
+        int status=0; const auto lines=run_capture({"mmls",image},status);
+        static const std::regex row(R"(^\s*\d{3}:\s+\d{3}:\d{3}\s+(\d+)\s+(\d+)\s+(\d+)\s+(.+?)\s*$)");
+        if(status==0) for(const auto& line:lines) {
+            std::smatch m; if(!std::regex_match(line,m,row)) continue;
+            try { Part p{std::stoull(m[1].str()),std::stoull(m[3].str()),m[4].str()}; if(p.length) parts.push_back(p); } catch(...) {}
+        }
+    }
+    const fs::path logs=session/"Logs"; const fs::path reports=session/"Reports";
+    std::ofstream summary(reports/"RecoverySummary.txt",std::ios::app);
+    if(!summary) throw std::runtime_error("cannot create RecoverySummary.txt");
+    summary<<"\nRecovery methods started: "<<std::time(nullptr)<<" (Unix time)\nImage: "<<image<<"\n";
+    bool methodFailure=false;
+    auto runStructure=[&](const std::string& label,const fs::path& dest,const std::string& mode,const std::optional<std::string>& offset) {
+        std::error_code ec; fs::create_directories(dest,ec);
+        if(ec) { methodFailure=true; summary<<label<<": FAILED to create destination: "<<ec.message()<<"\n"; return; }
+        const fs::path log=logs/(label+".log");
+        int rc=2;
+        try { rc=structure_rescue(image,dest.string(),mode,offset,true,log.string()); }
+        catch(const std::exception& e) { summary<<label<<": FAILED: "<<e.what()<<"\n"; methodFailure=true; return; }
+        summary<<label<<": "<<(rc==0?"COMPLETED":"FAILED")<<" (exit "<<rc<<"), log="<<log<<"\n";
+        if(rc!=0) methodFailure=true;
+    };
+    if(parts.empty()) {
+        const fs::path root=session/"WholeImageStructure";
+        runStructure("whole-image-deleted",root/"Deleted","deleted",std::nullopt);
+        runStructure("whole-image-allocated",root/"Allocated","allocated",std::nullopt);
+        runStructure("whole-image-all",root/"All","all",std::nullopt);
+    } else {
+        for(size_t i=0;i<parts.size();++i) {
+            const std::string label="par"+std::to_string(i+1);
+            const fs::path root=session/label/"Structure";
+            const auto offset=std::optional<std::string>(std::to_string(parts[i].start));
+            summary<<label<<" partition start="<<parts[i].start<<" length="<<parts[i].length<<" description="<<parts[i].description<<"\n";
+            runStructure(label+"-deleted",root/"Deleted","deleted",offset);
+            runStructure(label+"-allocated",root/"Allocated","allocated",offset);
+            runStructure(label+"-all",root/"All","all",offset);
+        }
+    }
+    const fs::path deep=session/"Deep"; std::error_code ec; fs::create_directories(deep,ec);
+    if(ec) { methodFailure=true; summary<<"PhotoRec: FAILED to create destination: "<<ec.message()<<"\n"; }
+    else {
+        const fs::path log=logs/"PhotoRec.log"; int rc=2;
+        try { rc=deep_rescue(image,deep.string(),true,log.string()); }
+        catch(const std::exception& e) { summary<<"PhotoRec: FAILED: "<<e.what()<<"\n"; methodFailure=true; rc=2; }
+        if(rc==0) summary<<"PhotoRec: COMPLETED, log="<<log<<"\n";
+        else { summary<<"PhotoRec: FAILED (exit "<<rc<<"), log="<<log<<"\n"; methodFailure=true; }
+    }
+    fs::path map=image; map += ".map";
+    const auto m=summarize_mapfile(map);
+    summary<<"\nMapfile accounting (bytes): rescued="<<m.rescued<<" bad="<<m.bad
+           <<" non_trimmed="<<m.nonTrimmed<<" non_scraped="<<m.nonScraped<<" non_tried="<<m.nonTried<<"\n";
+    std::string finalStatus;
+    if(m.bad>0) finalStatus="CRITICAL — unrecovered source sectors remain; preserve image and mapfile";
+    else if(m.nonTrimmed+m.nonScraped+m.nonTried>0) finalStatus="INCOMPLETE — mapfile still contains areas not fully recovered";
+    else if(methodFailure) finalStatus="PARTIAL — imaging map has no known bad sectors, but one or more file-recovery methods failed";
+    else finalStatus="RECOVERY METHODS COMPLETED — no known unreadable sectors; this is not proof every file is intact";
+    summary<<"Final status: "<<finalStatus<<"\nCompleted: "<<std::time(nullptr)<<" (Unix time)\n";
+    summary.close();
+    std::cout<<"\ntechBrute final recovery status: "<<finalStatus<<"\nRecovery summary: "<<(reports/"RecoverySummary.txt")<<"\n";
+    return (m.bad>0 || m.nonTrimmed+m.nonScraped+m.nonTried>0 || methodFailure)?3:0;
+}
 static void print_device_diagnostics(std::ostream& out,const Device& source,const std::vector<Device>& ds) {
     const Device* physicalPtr=nullptr;
     bool resolvedPhysical=true;
