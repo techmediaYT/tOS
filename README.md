@@ -24,11 +24,13 @@ Commands:
 techbrute inventory
 techbrute health /dev/sdX
 sudo techbrute rescue-image /dev/sdX /path/on/a/different-drive/disk.img
+techbrute inspect-image /path/disk.img
+sudo techbrute deep-rescue /path/disk.img /mnt/healthy-empty-drive/recovered
 ```
 
 Imaging uses a persistent `.map` file and can resume after interruption by rerunning the same command with the same source and image path. The source is never used as an output destination. techBrute refuses to overwrite an existing image or mapfile, checks the destination's physical disk and SMART health, and requires explicit confirmation. GNU ddrescue performs the initial low-stress pass; a retry pass is separately confirmed because it can stress failing media.
 
-**Current scope is deliberately limited:** techBrute does not yet perform filesystem repair, partition-table rewriting, file carving, filesystem reconstruction, or per-file extraction. The raw image preserves the source's sectors for later analysis. Do not treat an image as proof of recovered files.
+**Current scope is deliberately limited:** techBrute performs raw imaging, read-only image inspection, and PhotoRec-based signature carving to a separate empty destination. Carving cannot preserve original directory paths or reliably restore original filenames and metadata. Filesystem reconstruction, structure-aware directory recovery, filesystem repair, and partition-table rewriting are not implemented. The raw image preserves the source's sectors for later analysis. Do not treat an image as proof of recovered files.
 
 ## Architecture
 
