@@ -28,6 +28,14 @@ try:
     except KeyError: subprocess.check_call(["useradd","--system","--no-create-home","--shell","/usr/sbin/nologin","techpowerdetector"])
     assert request("REQUEST 1-2 ENABLE_PORT","techpowerdetector").startswith("DENIED only privileged"), "tPD was able to issue a privileged operation"
     assert request("EVENT 1-2 POWER_OVERCURRENT","techpowerdetector").startswith("ACK FAULT_LATCHED POWER_OVERCURRENT")
+    # Exercise all additional electrical and monitoring faults on a separate port.
+    for event in ("POWER_UNDERVOLTAGE","POWER_BROWNOUT","POWER_SURGE",
+                  "POWER_SHORT_CIRCUIT","SENSOR_FAULT","TELEMETRY_LOST",
+                  "POWER_LIMIT_EXCEEDED"):
+        assert request("EVENT 2-1 "+event,"techpowerdetector").startswith("ACK FAULT_LATCHED "+event), event+" was not latched"
+        assert request("REQUEST 2-1 STATUS").startswith("STATUS FAULT_LATCHED "+event), event+" missing from broker status"
+    assert request("REQUEST 1-2 STATUS").startswith("STATUS CONTROL_BACKEND_UNAVAILABLE"), "fault on 2-1 contaminated port 1-2"
+    assert request("REQUEST 1-2 ENABLE_PORT").startswith("DENIED no validated hardware-control backend"), "unfaulted port should still fail closed without backend"
     server.terminate()
     try: server.wait(timeout=3)
     except subprocess.TimeoutExpired: server.kill(); server.wait()
@@ -53,6 +61,8 @@ try:
     print("PASS: overcurrent latches; healthy telemetry cannot clear it; enable/reset are denied.")
     print("PASS: no hardware backend means every physical operation fails closed.")
     print("PASS: fault state is persisted in the broker state directory and cannot be cleared by healthy telemetry.")
+    print("PASS: undervoltage, brownout, surge, short-circuit, sensor fault, telemetry loss and power-limit events latch per port.")
+    print("PASS: a fault reported for USB port 2-1 does not contaminate USB port 1-2.")
 finally:
     server.terminate()
     try: server.wait(timeout=3)
