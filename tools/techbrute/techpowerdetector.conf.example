@@ -1,0 +1,26 @@
+# Copy to /etc/techpowerdetector.conf and replace every example path and
+# threshold with values from the actual board/USB power-monitor datasheet.
+# Sensor paths MUST be readable sysfs files and values MUST be in mV/mA.
+# techPowerDetector intentionally refuses placeholder/nonexistent sensors.
+#
+# Linux USB port path syntax: [controller]-[port][.hub-port...], e.g. 1-2.
+# The same port identifier is sent to techBrute for event correlation.
+#
+# Example only — these hwmon paths are NOT universal and are not guaranteed
+# to exist on your machine. Do not copy limits without checking the hardware.
+#
+# [port 1-2]
+# outgoing_voltage_mv=/sys/class/hwmon/hwmonX/inY_input
+# outgoing_current_ma=/sys/class/hwmon/hwmonX/currY_input
+# incoming_voltage_mv=/sys/class/hwmon/hwmonZ/inW_input
+# incoming_current_ma=/sys/class/hwmon/hwmonZ/currV_input
+# min_outgoing_voltage_mv=4500
+# max_outgoing_voltage_mv=5500
+# max_outgoing_current_ma=900
+# min_incoming_voltage_mv=4500
+# max_incoming_voltage_mv=5500
+# max_incoming_current_ma=900
+#
+# Add one complete section per physically monitored USB port.
+# If the board exposes no calibrated per-port sensors, this daemon cannot
+# provide electrical protection; leave the service disabled.
