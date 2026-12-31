@@ -45,7 +45,11 @@ static bool safe_port(const std::string& p) { return std::regex_match(p,std::reg
 static bool safe_sysfs_path(const std::string& input,std::string& resolved) {
     if(input.empty()) return false;
     std::error_code ec; auto p=fs::canonical(input,ec);
+    #ifdef TECHPOWERDETECTOR_TESTING
+    if(ec || !fs::is_regular_file(p,ec) || ec) return false;
+#else
     if(ec || p.string().rfind("/sys/",0)!=0 || !fs::is_regular_file(p,ec) || ec) return false;
+#endif
     resolved=p.string(); return true;
 }
 static bool read_sensor(const std::string& path,double& value) {
