@@ -267,13 +267,13 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
     int identityFd=open(identity.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0600);
     if(identityFd<0) throw std::runtime_error("cannot create source identity record without overwriting: "+identity.string());
     std::ostringstream identityText;
-    identityText<<"path="<<src.path<<"\\n"
-                <<"serial="<<sourcePhysical.serial<<"\\n"
-                <<"wwn="<<sourcePhysical.wwn<<"\\n"
-                <<"model="<<sourcePhysical.model<<"\\n"
-                <<"vendor="<<sourcePhysical.vendor<<"\\n"
-                <<"size="<<sourcePhysical.size<<"\\n"
-                <<"majmin="<<sourcePhysical.majmin<<"\\n";
+    identityText<<"path="<<src.path<<"\n"
+                <<"serial="<<sourcePhysical.serial<<"\n"
+                <<"wwn="<<sourcePhysical.wwn<<"\n"
+                <<"model="<<sourcePhysical.model<<"\n"
+                <<"vendor="<<sourcePhysical.vendor<<"\n"
+                <<"size="<<sourcePhysical.size<<"\n"
+                <<"majmin="<<sourcePhysical.majmin<<"\n";
     const std::string identityData=identityText.str();
     ssize_t written=write(identityFd,identityData.data(),identityData.size());
     bool identityOk=written==static_cast<ssize_t>(identityData.size()) && fsync(identityFd)==0;
@@ -339,11 +339,11 @@ static int session_status(const std::string& imagePath) {
     fs::path identity=image; identity += ".techbrute-source";
     if(!fs::is_regular_file(image) || !fs::is_regular_file(map) || !fs::is_regular_file(identity))
         throw std::runtime_error("session status requires image, .map, and .techbrute-source files");
-    std::cout<<"techBrute session status\\nImage: "<<image<<"\\nMap: "<<map<<"\\n";
+    std::cout<<"techBrute session status\\nImage: "<<image<<"\\nMap: "<<map<<"\n";
     std::ifstream meta(identity); std::string line;
-    while(std::getline(meta,line)) std::cout<<"Source identity: "<<line<<"\\n";
+    while(std::getline(meta,line)) std::cout<<"Source identity: "<<line<<"\n";
     struct stat st{}; if(stat(image.c_str(),&st)==0)
-        std::cout<<"Image size: "<<human_size(std::to_string((unsigned long long)st.st_size))<<"\\n";
+        std::cout<<"Image size: "<<human_size(std::to_string((unsigned long long)st.st_size))<<"\n";
     if(!exists_cmd("ddrescuelog"))
         throw std::runtime_error("ddrescuelog is required to summarize the persistent mapfile (GNU ddrescue)");
     std::cout<<"\\nMapfile progress summary:\\n";
@@ -381,7 +381,7 @@ static int deep_rescue(const std::string& image,const std::string& destination) 
         throw std::runtime_error("REFUSED: recovery destination must be empty; existing files will not be overwritten");
     auto inventory=devices();
     verify_destination_not_original_source(image,dest,inventory);
-    std::cout<<"PhotoRec will scan the image read-only and write carved files into: "<<dest<<"\\n";
+    std::cout<<"PhotoRec will scan the image read-only and write carved files into: "<<dest<<"\n";
     std::cout<<"Carved files may have generic names and may lack original paths or metadata.\\n";
     std::cout<<"Type CARVE to start: "; std::string answer; std::cin>>answer;
     if(answer!="CARVE") { std::cout<<"Cancelled.\\n"; return 1; }
