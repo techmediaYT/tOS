@@ -5,6 +5,8 @@
 #include <QFrame>
 #include <QGraphicsBlurEffect>
 #include <QHBoxLayout>
+#include <QGridLayout>
+#include <QPixmap>
 #include <QLabel>
 #include <QMainWindow>
 #include <QMessageBox>
@@ -53,9 +55,34 @@ public:
         )");
 
         auto *root = new QWidget;
-        auto *outer = new QHBoxLayout(root);
+        auto *layers = new QGridLayout(root);
+        layers->setContentsMargins(0,0,0,0);
+        auto *backdrop = new QLabel(root);
+        QPixmap ambient(1500,1000);
+        ambient.fill(QColor("#100d1c"));
+        QPainter painter(&ambient);
+        QRadialGradient violet(QPointF(1120,180),650);
+        violet.setColorAt(0.0,QColor(100,58,170,210));
+        violet.setColorAt(1.0,QColor(32,20,52,0));
+        painter.fillRect(ambient.rect(),violet);
+        QRadialGradient blue(QPointF(260,820),620);
+        blue.setColorAt(0.0,QColor(42,72,125,155));
+        blue.setColorAt(1.0,QColor(16,13,28,0));
+        painter.fillRect(ambient.rect(),blue);
+        painter.end();
+        backdrop->setPixmap(ambient);
+        backdrop->setScaledContents(true);
+        auto *blur = new QGraphicsBlurEffect(backdrop);
+        blur->setBlurRadius(48);
+        blur->setBlurHints(QGraphicsBlurEffect::QualityHint);
+        backdrop->setGraphicsEffect(blur);
+        layers->addWidget(backdrop,0,0);
+        auto *content = new QWidget;
+        content->setAttribute(Qt::WA_TranslucentBackground);
+        auto *outer = new QHBoxLayout(content);
         outer->setContentsMargins(18,18,18,18);
         outer->setSpacing(14);
+        layers->addWidget(content,0,0);
 
         auto *nav = new QFrame;
         nav->setObjectName("glass");
