@@ -12,7 +12,7 @@ This repository contains the tOS project entry point and recovery tooling.
 Dependencies on Debian/Ubuntu:
 
 ```sh
-sudo apt install build-essential cmake util-linux smartmontools gddrescue
+sudo apt install build-essential cmake util-linux smartmontools gddrescue testdisk
 cmake -S tools/techbrute -B build/techbrute -DCMAKE_BUILD_TYPE=Release
 cmake --build build/techbrute --parallel
 sudo cmake --install build/techbrute
