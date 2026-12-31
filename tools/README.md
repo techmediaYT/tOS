@@ -9,7 +9,7 @@ The native executable is in [techbrute/](techbrute/). It is built with CMake and
 Debian/Ubuntu:
 
 ```sh
-sudo apt install build-essential cmake util-linux smartmontools gddrescue testdisk sleuthkit
+sudo apt install build-essential cmake qt6-base-dev util-linux smartmontools gddrescue testdisk sleuthkit
 cmake -S tools/techbrute -B build/techbrute -DCMAKE_BUILD_TYPE=Release
 cmake --build build/techbrute --parallel
 ```
@@ -25,7 +25,7 @@ sudo techBrute recover /dev/sda
 sudo techBrute -g
 ```
 
-With no arguments, techBrute enumerates physical disks, presents detected model/capacity/transport information, lets the user choose a source, and offers a scan or recovery workflow. `recover` prepares the dated session and selects its Images output automatically. `scan` writes diagnostics to the terminal. `-g` is the designated full graphical frontend entry point; the frontend binary is not yet included in this native build, so this switch reports that clearly rather than pretending to launch a GUI.
+With no arguments, techBrute enumerates physical disks, presents detected model/capacity/transport information, lets the user choose a source, and offers a scan or recovery workflow. `recover` prepares the dated session and selects its Images output automatically. `scan` writes diagnostics to the terminal. `-g` launches the native Qt 6 graphical workspace when `techbrute-gui` is installed. The GUI reads inventory and runs diagnostics/recovery through the same `techbrute` executable, preserving the CLI engine's source/destination validation and confirmation flow. Build `techbrute-gui` with Qt 6 Widgets development files (`qt6-base-dev`). The GUI currently provides the overview, device inventory, diagnostic output, and initial disk-imaging workflow; advanced recovery browsing, live USB event monitoring, and the independent tRE recovery compositor are not yet implemented.
 
 Advanced/manual commands remain available:
 
