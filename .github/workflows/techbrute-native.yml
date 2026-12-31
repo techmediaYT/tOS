@@ -10,7 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install build tools and recovery backends
-        run: sudo apt-get update && sudo apt-get install -y cmake g++ qt6-base-dev sleuthkit gddrescue testdisk smartmontools util-linux
+        run: sudo apt-get update && sudo apt-get install -y cmake g++ qt6-base-dev qt6-wayland-dev qt6-wayland-private-dev qt6-base-private-dev sleuthkit gddrescue testdisk smartmontools util-linux dmsetup libwayland-bin
       - name: Configure
         run: cmake -S tools/techbrute -B build/techbrute -DCMAKE_BUILD_TYPE=Release
       - name: Build
@@ -36,3 +36,20 @@ jobs:
           tsk_recover -V
           mmls -V
           fsstat -V
+      - name: Simulate a failing USB and show techBrute CLI output
+        run: |
+          sudo env TECHBRUTE_BIN="$GITHUB_WORKSPACE/build/techbrute/techbrute" bash -x tools/techbrute/tests/failing_usb_loop_test.sh
+      - name: Render actual Qt interface preview
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          mkdir -p build/techbrute/preview
+          build/techbrute/techbrute-gui --screenshot build/techbrute/preview/techbrute-interface.png
+          test -s build/techbrute/preview/techbrute-interface.png
+      - name: Upload Qt interface preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: techbrute-qt-interface-preview
+          path: build/techbrute/preview/techbrute-interface.png
+          if-no-files-found: error
+          retention-days: 7

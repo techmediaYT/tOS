@@ -12,7 +12,11 @@ This repository contains the tOS project entry point and recovery tooling.
 Dependencies on Debian/Ubuntu:
 
 ```sh
-sudo apt install build-essential cmake qt6-base-dev util-linux smartmontools gddrescue testdisk sleuthkit
+sudo apt install build-essential cmake util-linux smartmontools gddrescue testdisk sleuthkit
+# Optional: Qt 6 GUI with compositor-owned techBlur on Wayland
+sudo apt install qt6-base-dev qt6-wayland-dev qt6-wayland-private-dev qt6-base-private-dev
+# Optional: native Wayland techBlur integration and Qt private platform interface
+sudo apt install qt6-wayland-dev qt6-base-private-dev
 cmake -S tools/techbrute -B build/techbrute -DCMAKE_BUILD_TYPE=Release
 cmake --build build/techbrute --parallel
 sudo cmake --install build/techbrute
@@ -43,7 +47,7 @@ sudo techbrute deep-rescue /path/disk.img /mnt/healthy-empty-drive/carved
 
 ### Safety boundaries
 
-The source disk is never a recovery destination. Image output and recovered files must be on a different physical disk from the source image/device. Recovery destinations must be empty and existing output files are not overwritten. The utility checks destination SMART health where available and refuses a destination that reports a failing SMART status. Unknown SMART health is warned about, not treated as healthy. Recovery actions require explicit typed confirmation.
+The source disk is never a recovery destination. The raw image and recovered files may share the recovery disk; both must remain on a different physical disk from the original source device. The image's `.techbrute-source` identity record is required to verify that boundary during extraction. Recovery destinations must be empty and existing output files are not overwritten. The utility checks destination SMART health where available and refuses a destination that reports a failing SMART status. Unknown SMART health is warned about, not treated as healthy. Recovery actions require explicit typed confirmation.
 
 Do not run filesystem repair tools against the original failing device. This tool does not rewrite partition tables or repair filesystems. Preserve the raw image and ddrescue mapfile before attempting additional recovery passes. A successful extraction command does not guarantee every recovered file is complete or usable.
 
@@ -59,6 +63,6 @@ GitHub Actions builds the techBrute CLI and Qt 6 GUI with CMake, checks the CLI 
 
 ## Implementation status
 
-techBrute now has a native recovery pipeline covering raw acquisition, filesystem metadata inspection, structure-aware extraction, and signature carving. The graphical workspace currently covers device inventory, diagnostics, and the initial disk-imaging workflow; advanced recovery browsing, live USB event monitoring, and the independent tRE recovery compositor remain future implementation work. It is not a full forensic suite: no custom filesystem reconstruction engine, guaranteed recovery of overwritten data, filesystem repair, partition-table rewriting, hardware-level firmware recovery, or end-to-end bootable tRE/tOSERK image is delivered. Production signing keys, encrypted /base, and the tUH service are separate tOS architecture work.
+techBrute now has a native recovery pipeline covering raw acquisition, filesystem metadata inspection, structure-aware extraction, and signature carving. The graphical workspace applies 70% window opacity and rounded corners. On Wayland builds with Qt Wayland client/private development files, it requests compositor-owned techBlur for the rounded window surface; if the compositor does not advertise techBlur, no fake blur is substituted. The workspace currently covers device inventory, diagnostics, and the initial disk-imaging workflow; advanced recovery browsing, live USB event monitoring, and the independent tRE recovery compositor remain future implementation work. It is not a full forensic suite: no custom filesystem reconstruction engine, guaranteed recovery of overwritten data, filesystem repair, partition-table rewriting, hardware-level firmware recovery, or end-to-end bootable tRE/tOSERK image is delivered. Production signing keys, encrypted /base, and the tUH service are separate tOS architecture work.
 
 For more information, visit https://t-os.onepage.me.

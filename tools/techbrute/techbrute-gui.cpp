@@ -29,16 +29,24 @@
 #include <QAbstractItemView>
 #include <QTimer>
 #include <QRegularExpression>
+#include <QPainterPath>
+#include <QResizeEvent>
+#ifdef TECHBRUTE_HAS_TECHBLUR
+#include "TechBruteBlur.h"
+#endif
 
 class TechBruteWindow final : public QMainWindow {
     Q_OBJECT
 public:
     TechBruteWindow() {
         setWindowTitle("techBrute");
+        setAttribute(Qt::WA_TranslucentBackground);
+        setWindowOpacity(0.70);
         resize(1240, 820);
         setMinimumSize(900, 620);
         setStyleSheet(R"(
-            QMainWindow { background: #100d1c; }
+            QMainWindow { background: transparent; }
+            QWidget#rootSurface { background: rgba(16,13,28,178); border: 1px solid rgba(205,180,255,42); border-radius: 24px; }
             QWidget { color: #f4f0ff; font-family: Inter, "Noto Sans", sans-serif; font-size: 13px; }
             QFrame#glass { background: rgba(36, 27, 57, 218); border: 1px solid rgba(205,180,255,42); border-radius: 18px; }
             QFrame#soft { background: rgba(255,255,255,12); border: 1px solid rgba(255,255,255,20); border-radius: 13px; }
@@ -59,6 +67,8 @@ public:
         )");
 
         auto *root = new QWidget;
+        root->setObjectName("rootSurface");
+        root->setAttribute(Qt::WA_TranslucentBackground);
         auto *layers = new QGridLayout(root);
         layers->setContentsMargins(0,0,0,0);
         auto *backdrop = new QLabel(root);
@@ -76,10 +86,6 @@ public:
         painter.end();
         backdrop->setPixmap(ambient);
         backdrop->setScaledContents(true);
-        auto *blur = new QGraphicsBlurEffect(backdrop);
-        blur->setBlurRadius(48);
-        blur->setBlurHints(QGraphicsBlurEffect::QualityHint);
-        backdrop->setGraphicsEffect(blur);
         layers->addWidget(backdrop,0,0);
         auto *content = new QWidget;
         content->setAttribute(Qt::WA_TranslucentBackground);
@@ -235,6 +241,14 @@ public:
         outer->addLayout(mainCol,1);
         setCentralWidget(root);
         refreshDevices();
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override {
+        QMainWindow::resizeEvent(event);
+        QPainterPath path;
+        path.addRoundedRect(rect(), 24.0, 24.0);
+        setMask(QRegion(path.toFillPolygon().toPolygon()));
     }
 
 private:
@@ -408,6 +422,19 @@ int main(int argc, char **argv) {
     QApplication::setOrganizationName("techmediaYT");
     TechBruteWindow window;
     window.show();
+#ifdef TECHBRUTE_HAS_TECHBLUR
+    // Attach to the real Wayland surface after show() creates it.
+    new TechBruteBlur(window.windowHandle());
+#endif
+    // CI and maintainers can capture the real Qt-rendered interface without
+    // changing the production UI or requiring a physical display.
+    if (argc >= 3 && QString::fromLocal8Bit(argv[1]) == "--screenshot") {
+        const QString output = QString::fromLocal8Bit(argv[2]);
+        QTimer::singleShot(1800, &window, [&window, &app, output] {
+            window.grab().save(output);
+            app.quit();
+        });
+    }
     return app.exec();
 }
 

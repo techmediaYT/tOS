@@ -159,6 +159,40 @@ static std::string findmnt_source(const fs::path& path) {
     if(st || lines.empty()) throw std::runtime_error("cannot identify destination filesystem with findmnt");
     return trim(lines.front());
 }
+static void verify_destination_not_original_source(const std::string& image,const fs::path& destination,
+                                                 const std::vector<Device>& inventory) {
+    fs::path identity=image;
+    identity += ".techbrute-source";
+    if(!fs::is_regular_file(identity))
+        throw std::runtime_error("REFUSED: image has no techBrute source-identity record; cannot prove the recovery destination is separate from the original source disk");
+    std::map<std::string,std::string> saved;
+    std::ifstream meta(identity);
+    std::string line;
+    while(std::getline(meta,line)) {
+        const auto pos=line.find('=');
+        if(pos!=std::string::npos) saved[line.substr(0,pos)]=line.substr(pos+1);
+    }
+    const auto destinationPath=findmnt_source(destination);
+    const auto& destinationDevice=find_device(inventory,destinationPath);
+    const auto& physical=physical_device(destinationDevice,inventory);
+    bool same=false;
+    if(saved.count("serial") && !saved["serial"].empty())
+        same=physical.serial==saved["serial"];
+    else if(saved.count("wwn") && !saved["wwn"].empty())
+        same=physical.wwn==saved["wwn"];
+    else if(saved.count("model") && saved.count("vendor") && saved.count("size"))
+        same=physical.model==saved["model"] && physical.vendor==saved["vendor"] && physical.size==saved["size"];
+    else
+        throw std::runtime_error("REFUSED: source identity record lacks a stable device identity; destination safety cannot be established");
+    if(same)
+        throw std::runtime_error("REFUSED: recovery destination resolves to the original source device");
+    auto health=smart_health(physical.path);
+    if(health && !*health)
+        throw std::runtime_error("destination SMART health check failed; recovery refused");
+    if(!health)
+        std::cerr<<"WARNING: destination SMART health is unknown.\\n";
+}
+
 static int rescue(const std::string& sourcePath,const std::string& imagePath,bool resumeExisting=false) {
     if(geteuid()!=0) throw std::runtime_error("imaging requires root; run from trusted tOS Live/tOSERK");
     if(!exists_cmd("ddrescue")) throw std::runtime_error("GNU ddrescue is required (package: gddrescue)");
@@ -225,7 +259,26 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
     std::cout<<"Source: "<<src.path<<" ("<<human_size(src.size)<<")\nImage: "<<out<<"\nMap: "<<map<<"\n";
     std::cout<<"This creates a disk image on a separate filesystem. It does not repair or modify the source.\n";
     std::cout<<"Type RECOVER to start the first, low-stress pass: "; std::string answer; std::cin>>answer;
-    if(answer!="RECOVER") { std::cout<<"Cancelled.\n"; return 1; }
+    if(answer!="RECOVER") { std::cout<<"Cancelled.\\n"; return 1; }
+    // Persist source identity before imaging so interrupted acquisitions can
+    // be resumed only against the same physical device. O_EXCL prevents
+    // replacing an existing identity record.
+    const auto& sourcePhysical=physical_device(src,ds);
+    int identityFd=open(identity.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0600);
+    if(identityFd<0) throw std::runtime_error("cannot create source identity record without overwriting: "+identity.string());
+    std::ostringstream identityText;
+    identityText<<"path="<<src.path<<"\n"
+                <<"serial="<<sourcePhysical.serial<<"\n"
+                <<"wwn="<<sourcePhysical.wwn<<"\n"
+                <<"model="<<sourcePhysical.model<<"\n"
+                <<"vendor="<<sourcePhysical.vendor<<"\n"
+                <<"size="<<sourcePhysical.size<<"\n"
+                <<"majmin="<<sourcePhysical.majmin<<"\n";
+    const std::string identityData=identityText.str();
+    ssize_t written=write(identityFd,identityData.data(),identityData.size());
+    bool identityOk=written==static_cast<ssize_t>(identityData.size()) && fsync(identityFd)==0;
+    int closeStatus=close(identityFd);
+    if(!identityOk || closeStatus!=0) throw std::runtime_error("failed to persist source identity record; do not start imaging");
     int rc=command({"ddrescue","--force","--no-scrape",src.path,out.string(),map.string()});
     if(rc!=0) { std::cerr<<"Initial pass stopped with status "<<rc<<". Re-run the same command to resume from the mapfile.\n"; return rc; }
     std::cout<<"Initial pass complete. The mapfile is retained for resumable follow-up.\n";
@@ -286,11 +339,11 @@ static int session_status(const std::string& imagePath) {
     fs::path identity=image; identity += ".techbrute-source";
     if(!fs::is_regular_file(image) || !fs::is_regular_file(map) || !fs::is_regular_file(identity))
         throw std::runtime_error("session status requires image, .map, and .techbrute-source files");
-    std::cout<<"techBrute session status\\nImage: "<<image<<"\\nMap: "<<map<<"\\n";
+    std::cout<<"techBrute session status\\nImage: "<<image<<"\\nMap: "<<map<<"\n";
     std::ifstream meta(identity); std::string line;
-    while(std::getline(meta,line)) std::cout<<"Source identity: "<<line<<"\\n";
+    while(std::getline(meta,line)) std::cout<<"Source identity: "<<line<<"\n";
     struct stat st{}; if(stat(image.c_str(),&st)==0)
-        std::cout<<"Image size: "<<human_size(std::to_string((unsigned long long)st.st_size))<<"\\n";
+        std::cout<<"Image size: "<<human_size(std::to_string((unsigned long long)st.st_size))<<"\n";
     if(!exists_cmd("ddrescuelog"))
         throw std::runtime_error("ddrescuelog is required to summarize the persistent mapfile (GNU ddrescue)");
     std::cout<<"\\nMapfile progress summary:\\n";
@@ -324,24 +377,11 @@ static int deep_rescue(const std::string& image,const std::string& destination) 
     if(!fs::exists(dest) || !fs::is_directory(dest))
         throw std::runtime_error("recovery destination must be an existing directory");
     if(stat(dest.c_str(),&ds)!=0) throw std::runtime_error("cannot inspect recovery destination");
-    if(is.st_dev==ds.st_dev)
-        throw std::runtime_error("REFUSED: recovery destination must be on a different filesystem from the source image");
     if(fs::directory_iterator(dest)!=fs::directory_iterator())
         throw std::runtime_error("REFUSED: recovery destination must be empty; existing files will not be overwritten");
     auto inventory=devices();
-    auto imageDevPath=findmnt_source(fs::path(image));
-    auto dstDev=findmnt_source(dest);
-    const auto& imageDev=find_device(inventory,imageDevPath);
-    const auto& d=find_device(inventory,dstDev);
-    if(root_disk(imageDev,inventory)==root_disk(d,inventory))
-        throw std::runtime_error("REFUSED: carving destination is on the same physical disk as the source image");
-    auto destHealth=smart_health(physical_device(d,inventory).path);
-    if(destHealth && !*destHealth) {
-        std::cerr<<"This drive has signs of critical damage. We recommend to not save the recovered data to this drive.\\n";
-        throw std::runtime_error("destination SMART health check failed");
-    }
-    if(!destHealth) std::cerr<<"WARNING: destination SMART health is unknown.\\n";
-    std::cout<<"PhotoRec will scan the image read-only and write carved files into: "<<dest<<"\\n";
+    verify_destination_not_original_source(image,dest,inventory);
+    std::cout<<"PhotoRec will scan the image read-only and write carved files into: "<<dest<<"\n";
     std::cout<<"Carved files may have generic names and may lack original paths or metadata.\\n";
     std::cout<<"Type CARVE to start: "; std::string answer; std::cin>>answer;
     if(answer!="CARVE") { std::cout<<"Cancelled.\\n"; return 1; }
@@ -379,8 +419,6 @@ static int structure_rescue(const std::string& image,const std::string& destinat
     if(!fs::exists(dest) || !fs::is_directory(dest))
         throw std::runtime_error("recovery destination must be an existing directory");
     if(stat(dest.c_str(),&ds)!=0) throw std::runtime_error("cannot inspect recovery destination");
-    if(is.st_dev==ds.st_dev)
-        throw std::runtime_error("REFUSED: recovery destination must be on a different filesystem from the source image");
     if(fs::directory_iterator(dest)!=fs::directory_iterator())
         throw std::runtime_error("REFUSED: recovery destination must be empty; existing files will not be overwritten");
     if(mode!="deleted" && mode!="allocated" && mode!="all")
@@ -388,18 +426,7 @@ static int structure_rescue(const std::string& image,const std::string& destinat
     if(offset && (offset->empty() || !std::all_of(offset->begin(),offset->end(),[](unsigned char x){return std::isdigit(x); })))
         throw std::runtime_error("partition offset must be a non-negative sector number");
     auto inventory=devices();
-    auto imageDevPath=findmnt_source(fs::path(image));
-    auto dstDevPath=findmnt_source(dest);
-    const auto& imageDev=find_device(inventory,imageDevPath);
-    const auto& dstDev=find_device(inventory,dstDevPath);
-    if(root_disk(imageDev,inventory)==root_disk(dstDev,inventory))
-        throw std::runtime_error("REFUSED: recovery destination is on the same physical disk as the source image");
-    auto destHealth=smart_health(physical_device(dstDev,inventory).path);
-    if(destHealth && !*destHealth) {
-        std::cerr<<"This drive has signs of critical damage. We recommend to not save the recovered data to this drive.\n";
-        throw std::runtime_error("destination SMART health check failed");
-    }
-    if(!destHealth) std::cerr<<"WARNING: destination SMART health is unknown.\n";
+    verify_destination_not_original_source(image,dest,inventory);
     std::vector<std::string> args={"tsk_recover"};
     if(mode=="allocated") args.push_back("-a");
     else if(mode=="all") args.push_back("-e");
