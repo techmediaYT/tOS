@@ -34,8 +34,8 @@ try:
                   "POWER_LIMIT_EXCEEDED"):
         assert request("EVENT 2-1 "+event,"techpowerdetector").startswith("ACK FAULT_LATCHED "+event), event+" was not latched"
         assert request("REQUEST 2-1 STATUS").startswith("STATUS FAULT_LATCHED "+event), event+" missing from broker status"
-    assert request("REQUEST 1-2 STATUS").startswith("STATUS CONTROL_BACKEND_UNAVAILABLE"), "fault on 2-1 contaminated port 1-2"
-    assert request("REQUEST 1-2 ENABLE_PORT").startswith("DENIED no validated hardware-control backend"), "unfaulted port should still fail closed without backend"
+    assert request("REQUEST 3-4 STATUS").startswith("STATUS CONTROL_BACKEND_UNAVAILABLE"), "faults on 1-2 and 2-1 contaminated clean port 3-4"
+    assert request("REQUEST 3-4 ENABLE_PORT").startswith("DENIED no validated hardware-control backend"), "clean port should still fail closed without backend"
     server.terminate()
     try: server.wait(timeout=3)
     except subprocess.TimeoutExpired: server.kill(); server.wait()
