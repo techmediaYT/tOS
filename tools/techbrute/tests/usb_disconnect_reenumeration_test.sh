@@ -60,7 +60,7 @@ udevadm monitor --kernel --udev --subsystem-match=block >"$udev_log" 2>&1 &
 monitor_pid=$!
 sleep 1
 # Start techBrute itself. The recovery image, mapfile and identity record live on tmpfs.
-printf 'RECOVER\nRETRY\n' | env TECHBRUTE_TEST_MODE=1 TECHBRUTE_TEST_USB_HARDWARE_ID=0951:1666 "$TECHBRUTE_BIN" rescue-image "$src" "$dest/recovery.img" >"$TEST_OUTPUT/techbrute-interrupted.log" 2>&1 &
+printf 'RECOVER\nRETRY\n' | env TECHBRUTE_TEST_MODE=1 TECHBRUTE_TEST_USB_HARDWARE_ID=0951:1666 "$TECHBRUTE_BIN" rescue-image "$src" "$dest/recovery.img" >"$TEST_OUTPUT/techbrute-media-errors.log" 2>&1 &
 rescue_pid=$!
 for _ in $(seq 1 100); do
   [[ -s "$dest/recovery.img.map" ]] && break
@@ -81,7 +81,7 @@ rescue_rc=$?
 set -e
 rescue_pid=""
 cat "$TEST_OUTPUT/techbrute-interrupted.log"
-echo "[disconnect-test] interrupted techBrute exit=$rescue_rc"
+echo "[disconnect-test] media-error pass techBrute exit=$rescue_rc"
 # Prove that a still-present storage node reporting a different USB VID:PID
 # is rejected before any resume I/O is attempted.
 set +e
@@ -96,7 +96,11 @@ fi
 [[ -s "$dest/recovery.img.map" ]] || { echo "FAIL: mapfile was lost after disconnect"; exit 1; }
 [[ -s "$dest/recovery.img.techbrute-source" ]] || { echo "FAIL: source identity record was lost"; exit 1; }
 [[ -s "$dest/recovery.img.events.log" ]] || { echo "FAIL: timestamped monitoring event log was not preserved"; exit 1; }
-grep -q "STOP " "$dest/recovery.img.events.log" || { echo "FAIL: monitoring stop reason missing from event log"; exit 1; }
+grep -q "ddrescue exited status=" "$dest/recovery.img.events.log" || { echo "FAIL: ddrescue completion was not recorded in event log"; exit 1; }
+if grep -q "^.* STOP " "$dest/recovery.img.events.log"; then
+  echo "FAIL: ordinary block read errors were incorrectly classified as a device disconnect"
+  exit 1
+fi
 cp "$dest/recovery.img.map" "$TEST_OUTPUT/mapfile-after-disconnect"
 cp "$dest/recovery.img.techbrute-source" "$TEST_OUTPUT/source-identity-before-reenumeration"
 # Remove the vanished device node and create a replacement under a new name.
