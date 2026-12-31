@@ -228,6 +228,14 @@ static std::string power_event_failure(const std::string& json,const std::string
     if(event.empty() || (port.empty() && device.empty())) return {};
     if(!expectedPort.empty() && port!=expectedPort && device!=expectedPort) return {};
     const auto target=port.empty()?device:port;
+    if(event=="TPD_TERMINATED") {
+        const auto result=json_string_field(json,"service_result");
+        const auto code=json_string_field(json,"exit_code");
+        const auto status=json_string_field(json,"exit_status");
+        return "TECHPOWERDETECTOR TERMINATED — systemd service_result="+(result.empty()?"unknown":result)+
+            ", exit_code="+(code.empty()?"unknown":code)+", exit_status="+(status.empty()?"unknown":status)+
+            ". Recovery stopped because power safety monitoring is unavailable.";
+    }
     if(event=="POWER_OVERCURRENT" || event=="POWER_SHORT_CIRCUIT")
         return "ELECTRICAL FAULT — techPowerDetector reported "+event+" on "+target+". Recovery stopped; keep the port disabled until techPowerDetector confirms a safe state.";
     if(event=="POWER_UNDERVOLTAGE" || event=="POWER_BROWNOUT" || event=="POWER_SURGE" || event=="POWER_LIMIT_EXCEEDED")
@@ -297,6 +305,13 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
                 char payload[4096]; const ssize_t count=recv(powerFd,payload,sizeof(payload)-1,0);
                 if(count>0) {
                     payload[count]='\0';
+                    if(json_string_field(payload,"port")=="*" && json_string_field(payload,"event")=="TPD_TERMINATED") {
+                        const auto failure=power_event_failure(payload,usbPortToken);
+                        logMonitorEvent("STARTUP_ABORT "+failure);
+                        close(powerFd); unlink("/run/techbrute/techpowerdetector.sock");
+                        std::cerr<<"CRITICAL: "<<failure<<" Imaging was not started.\\n";
+                        return 125;
+                    }
                     if(json_string_field(payload,"port")==usbPortToken) {
                         const auto startupFailure=power_event_failure(payload,usbPortToken);
                         if(!startupFailure.empty()) {
@@ -340,7 +355,10 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
     if(kmsgFd>=0) (void)lseek(kmsgFd,0,SEEK_END);
     auto stopForDeviceFailure=[&](const std::string& reason) {
         logMonitorEvent("STOP "+reason);
+        const std::string containment=broker_request_response(usbPortToken,"DISABLE_PORT");
+        logMonitorEvent("PORT_CONTAINMENT_REQUEST "+(containment.empty()?std::string("BROKER_UNAVAILABLE"):containment));
         std::cerr<<"CRITICAL: "<<reason<<" Stopping ddrescue and preserving the image, mapfile and identity record.\n";
+        std::cerr<<"Port containment request: "<<(containment.empty()?"techPortBroker unavailable":containment)<<"\n";
         if(kmsgFd>=0) close(kmsgFd);
         if(powerFd>=0) { close(powerFd); unlink("/run/techbrute/techpowerdetector.sock"); }
         kill(-pid,SIGTERM);
@@ -375,6 +393,8 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
                     payload[count]='\0';
                     const auto event=json_string_field(payload,"event");
                     const auto eventPort=json_string_field(payload,"port");
+                    if(event=="TPD_TERMINATED" && eventPort=="*")
+                        return stopForDeviceFailure(power_event_failure(payload,usbPortToken));
                     if(eventPort==usbPortToken && event=="TELEMETRY_OK") lastPowerHeartbeat=std::chrono::steady_clock::now();
                     const auto failure=power_event_failure(payload,usbPortToken);
                     if(!failure.empty()) return stopForDeviceFailure(failure);
