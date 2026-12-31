@@ -2,6 +2,10 @@ name: techBrute electrical power fault matrix
 
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - 'tools/techbrute/**'
+      - '.github/workflows/techbrute-power-fault-matrix.yml'
   push:
     branches: [main]
     paths:
