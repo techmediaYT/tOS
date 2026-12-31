@@ -408,6 +408,15 @@ int main(int argc, char **argv) {
     QApplication::setOrganizationName("techmediaYT");
     TechBruteWindow window;
     window.show();
+    // CI and maintainers can capture the real Qt-rendered interface without
+    // changing the production UI or requiring a physical display.
+    if (argc >= 3 && QString::fromLocal8Bit(argv[1]) == "--screenshot") {
+        const QString output = QString::fromLocal8Bit(argv[2]);
+        QTimer::singleShot(1800, &window, [&window, &app, output] {
+            window.grab().save(output);
+            app.quit();
+        });
+    }
     return app.exec();
 }
 
