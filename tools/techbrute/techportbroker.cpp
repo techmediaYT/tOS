@@ -108,7 +108,11 @@ int main(int argc,char** argv){
     if(server<0){perror("socket");return 1;}
     sockaddr_un addr{};addr.sun_family=AF_UNIX;std::strncpy(addr.sun_path,kSocket,sizeof(addr.sun_path)-1);
     if(bind(server,reinterpret_cast<sockaddr*>(&addr),sizeof(addr))!=0){perror("bind");close(server);return 1;}
-    chmod(kSocket,0666);
+    group* portGroup=getgrnam("techport");
+    if(!portGroup || chown(kSocket,0,portGroup->gr_gid)!=0 || chmod(kSocket,0660)!=0) {
+        std::cerr<<"cannot secure broker socket for the techport group\\n";
+        unlink(kSocket); close(server); return 1;
+    }
     if(listen(server,8)!=0){perror("listen");unlink(kSocket);close(server);return 1;}
     std::signal(SIGINT,stop_signal);std::signal(SIGTERM,stop_signal);
     std::map<std::string,std::string> faults; load_faults(faults);
