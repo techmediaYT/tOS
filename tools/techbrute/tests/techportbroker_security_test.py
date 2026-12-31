@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 import os, pwd, socket, subprocess, sys, time
-binary=os.environ.get("TECHPORTBROKER_BIN","build/techbrute/techportbroker")
+binary=os.environ.get("TECHPORTBROKER_BIN","build/techbrute/techportbroker")\ncli=os.environ.get("TECHBRUTE_BIN","build/techbrute/techbrute")
 server=subprocess.Popen([binary,"--serve"],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True)
 path="/run/techbrute/techportbroker.sock"
 try:
@@ -19,6 +19,8 @@ try:
         return send()
     assert request("REQUEST 1-2 STATUS").startswith("STATUS CONTROL_BACKEND_UNAVAILABLE"), "broker must fail closed without an independently verified hardware backend"
     assert request("REQUEST 1-2 ENABLE_PORT").startswith("DENIED no validated hardware-control backend"), "backend absence must fail closed"
+    cli_result=subprocess.run([cli,"port-request","1-2","STATUS"],capture_output=True,text=True)
+    assert cli_result.returncode==0 and "STATUS CONTROL_BACKEND_UNAVAILABLE" in cli_result.stdout, "techBrute CLI did not receive broker status"
     assert request("REQUEST 1-2 RUN_SHELL").startswith("DENIED operation not allowlisted"), "arbitrary operation was not rejected"
     # tPD has a dedicated unprivileged account and may publish telemetry only.
     try: pwd.getpwnam("techpowerdetector")
