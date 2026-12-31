@@ -25,19 +25,11 @@ if(Qt6Widgets_FOUND)
     # retain window opacity and rounded corners without pretending to blur.
     find_package(Qt6 COMPONENTS WaylandClient WaylandClientPrivate QUIET)
     find_package(Qt6 COMPONENTS GuiPrivate QUIET)
-    find_program(WAYLAND_SCANNER_EXECUTABLE wayland-scanner)
     if(TARGET Qt6::WaylandClient AND TARGET Qt6::WaylandClientPrivate AND
-       TARGET Qt6::GuiPrivate AND WAYLAND_SCANNER_EXECUTABLE)
-        set(TECHBLUR_PROTOCOL_C ${CMAKE_CURRENT_BINARY_DIR}/tech-blur-v1-protocol.c)
-        add_custom_command(
-            OUTPUT ${TECHBLUR_PROTOCOL_C}
-            COMMAND ${WAYLAND_SCANNER_EXECUTABLE} private-code
-                    ${CMAKE_CURRENT_SOURCE_DIR}/tech-blur-v1.xml
-                    ${TECHBLUR_PROTOCOL_C}
-            DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tech-blur-v1.xml
-            VERBATIM
-        )
-        target_sources(techbrute-gui PRIVATE ${TECHBLUR_PROTOCOL_C})
+       TARGET Qt6::GuiPrivate)
+        # Qt's helper generates both the client bindings and protocol interface
+        # symbols. Do not separately run wayland-scanner private-code here:
+        # that would define the same *_interface symbols twice.
         qt_generate_wayland_protocol_client_sources(techbrute-gui FILES
             ${CMAKE_CURRENT_SOURCE_DIR}/tech-blur-v1.xml
         )
