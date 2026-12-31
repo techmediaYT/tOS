@@ -58,7 +58,7 @@ for name, sig in signals:
     child.send_signal(sig)
     rc = child.wait(timeout=3)
     assert rc == -int(sig), f"{name}: expected {-int(sig)}, got {rc}"
-    payload = notify_and_check("signal", "killed", name)
+    payload = notify_and_check("signal", "killed", name.removeprefix("SIG"))
     print(f"PASS: real child process terminated by {name}; notifier emitted {payload}")
 
 # systemd reports OOM termination through SERVICE_RESULT=oom-kill. There is no
