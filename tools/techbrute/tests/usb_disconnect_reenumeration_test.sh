@@ -18,9 +18,11 @@ udev_log="$TEST_OUTPUT/udev-events.log"
 mkdir -p "$src_mount" "$dest" "$TEST_OUTPUT"
 monitor_pid=""
 rescue_pid=""
+monitor_rescue_pid=""
 cleanup() {
   set +e
   [[ -z "$rescue_pid" ]] || kill "$rescue_pid" 2>/dev/null
+  [[ -z "$monitor_rescue_pid" ]] || kill "$monitor_rescue_pid" 2>/dev/null
   [[ -z "$monitor_pid" ]] || kill "$monitor_pid" 2>/dev/null
   [[ -z "$monitor_dm" ]] || dmsetup remove "$monitor_dm" 2>/dev/null
   dmsetup remove "$replacement" 2>/dev/null
@@ -49,7 +51,7 @@ src="/dev/mapper/$dm"
 echo "[disconnect-test] disposable virtual USB: $src ($sectors sectors)"
 # Exercise the installed CLI state probe against a real Linux block interface (dm test node).
 "$TECHBRUTE_BIN" device-state "$src" >"$TEST_OUTPUT/device-state-responsive.log" 2>&1
- grep -q "DEVICE DETECTED — STORAGE RESPONDING" "$TEST_OUTPUT/device-state-responsive.log" || { cat "$TEST_OUTPUT/device-state-responsive.log"; echo "FAIL: device-state did not report a responsive block device"; exit 1; }
+grep -q "DEVICE DETECTED — STORAGE RESPONDING" "$TEST_OUTPUT/device-state-responsive.log" || { cat "$TEST_OUTPUT/device-state-responsive.log"; echo "FAIL: device-state did not report a responsive block device"; exit 1; }
 udevadm monitor --kernel --udev --subsystem-match=block >"$udev_log" 2>&1 &
 monitor_pid=$!
 sleep 1
