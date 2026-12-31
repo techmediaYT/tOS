@@ -21,6 +21,7 @@
 #include <QHeaderView>
 #include <QDir>
 #include <QFileInfo>
+#include <QFile>
 #include <QPainter>
 #include <QLinearGradient>
 #include <QRadialGradient>
@@ -363,6 +364,13 @@ private:
                 code==0 ? "techBrute finished the requested workflow. Keep the image and .map file together." :
                           "The operation stopped or reported an error. Preserve the image and .map file; do not delete the session.");
             if (activeMode_ == "diagnostics") refreshDevices();
+            if (activeMode_ == "status" && !lastImagePath_.isEmpty()) {
+                QFile events(lastImagePath_ + ".events.log");
+                if (events.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                    const QString history = QString::fromUtf8(events.readAll());
+                    append("\\n[USB / electrical monitoring event history]\\n" + history);
+                }
+            }
         });
         connect(active_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError) {
             append("\n[Could not start techBrute process]\n");
