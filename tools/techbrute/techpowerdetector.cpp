@@ -98,9 +98,11 @@ static bool load_config(const std::string& path,std::vector<PortConfig>& ports,s
 static bool sample(const PortConfig& c,Sample& s,std::string& fault) {
     if(!read_sensor(c.outMvPath,s.outMv) || !read_sensor(c.outMaPath,s.outMa) ||
        !read_sensor(c.inMvPath,s.inMv) || !read_sensor(c.inMaPath,s.inMa)) { fault="SENSOR_FAULT"; return false; }
-    if(s.outMv<c.minOutMv || s.outMv>c.maxOutMv) fault="POWER_UNDERVOLTAGE";
+    if(s.outMv<c.minOutMv) fault="POWER_UNDERVOLTAGE";
+    else if(s.outMv>c.maxOutMv) fault="POWER_SURGE";
     else if(s.outMa>c.maxOutMa) fault="POWER_OVERCURRENT";
-    else if(s.inMv<c.minInMv || s.inMv>c.maxInMv) fault="POWER_BROWNOUT";
+    else if(s.inMv<c.minInMv) fault="POWER_BROWNOUT";
+    else if(s.inMv>c.maxInMv) fault="POWER_SURGE";
     else if(s.inMa>c.maxInMa) fault="POWER_LIMIT_EXCEEDED";
     else fault.clear();
     return fault.empty();
