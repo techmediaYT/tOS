@@ -57,6 +57,18 @@ jobs:
           path: techbrute-recovery-diff/
           if-no-files-found: warn
           retention-days: 14
+      - name: Run catastrophic 99-percent-dead DT106 recovery test
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/techbrute-99pct-report"
+          sudo env TECHBRUTE_BIN="$GITHUB_WORKSPACE/build/techbrute/techbrute" TDE_REPO="$GITHUB_WORKSPACE/tde-reference" CRITICAL_OUTPUT="$GITHUB_WORKSPACE/techbrute-99pct-report" bash -x tools/techbrute/tests/99_percent_dead_dt106_test.sh
+      - name: Upload catastrophic recovery report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: techbrute-99-percent-dead-report
+          path: techbrute-99pct-report/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Render actual Qt interface preview
         env:
           QT_QPA_PLATFORM: offscreen
