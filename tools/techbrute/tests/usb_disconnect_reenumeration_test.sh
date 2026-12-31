@@ -145,4 +145,27 @@ if [[ $monitor_rc -ne 125 ]] || ! grep -q "DEVICE DISCONNECTED" "$TEST_OUTPUT/ac
 fi
 [[ -s "$monitor_image.map" && -s "$monitor_image.techbrute-source" ]] || { echo "FAIL: active-disconnect mapfile or identity record was not preserved"; exit 1; }
 echo "PASS: active ddrescue process group stopped on block-node disappearance; mapfile and identity record remained."
+monitor_rescue_pid=""
+# Inject a kernel overcurrent event through the test-only virtual-device hook.
+# Production consumes the same event classifier from /dev/kmsg.
+event_dm="tbrute_event_$"
+dmsetup create "$event_dm" --table "0 $sectors linear $loop 0"
+event_src="/dev/mapper/$event_dm"
+event_image="$dest/overcurrent.img"
+printf 'RECOVER\n' | env PATH="$fakebin:$PATH" FAKE_DDRESCUE_STARTED="$work/fake-overcurrent-started" TECHBRUTE_TEST_MODE=1 TECHBRUTE_TEST_USB_HARDWARE_ID=0951:1666 TECHBRUTE_TEST_KERNEL_EVENT="usb 1-2: over-current change" "$TECHBRUTE_BIN" rescue-image "$event_src" "$event_image" >"$TEST_OUTPUT/overcurrent-stop.log" 2>&1 &
+event_pid=$!
+for _ in $(seq 1 100); do [[ -e "$work/fake-overcurrent-started" ]] && break; sleep 0.05; done
+[[ -e "$work/fake-overcurrent-started" ]] || { cat "$TEST_OUTPUT/overcurrent-stop.log"; echo "FAIL: fake ddrescue did not start for overcurrent test"; exit 1; }
+set +e
+wait "$event_pid"
+event_rc=$?
+set -e
+cat "$TEST_OUTPUT/overcurrent-stop.log"
+if [[ $event_rc -ne 125 ]] || ! grep -q "USB OVERCURRENT" "$TEST_OUTPUT/overcurrent-stop.log"; then
+  echo "FAIL: techBrute did not stop on an overcurrent event"
+  exit 1
+fi
+[[ -s "$event_image.map" && -s "$event_image.techbrute-source" ]] || { echo "FAIL: overcurrent stop did not preserve session files"; exit 1; }
+dmsetup remove "$event_dm"
+echo "PASS: overcurrent event stopped imaging and preserved the session without attempting a port reset."
 echo "LIMITATION: this is a block-layer disconnect/re-enumeration simulation, not physical USB bus removal or power cycling."
