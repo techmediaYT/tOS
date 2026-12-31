@@ -226,7 +226,7 @@ static std::string power_event_failure(const std::string& json,const std::string
     const auto port=json_string_field(json,"port");
     const auto device=json_string_field(json,"device");
     if(event.empty() || (port.empty() && device.empty())) return {};
-    if(!expectedPort.empty() && port!=expectedPort && device!=expectedPort) return {};
+    if(event!="TPD_TERMINATED" && !expectedPort.empty() && port!=expectedPort && device!=expectedPort) return {};
     const auto target=port.empty()?device:port;
     if(event=="TPD_TERMINATED") {
         const auto result=json_string_field(json,"service_result");
