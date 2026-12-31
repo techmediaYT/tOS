@@ -177,6 +177,8 @@ if [[ $event_rc -ne 125 ]] || ! grep -q "ELECTRICAL FAULT" "$TEST_OUTPUT/overcur
   exit 1
 fi
 [[ -s "$event_image.map" && -s "$event_image.techbrute-source" ]] || { echo "FAIL: overcurrent stop did not preserve session files"; exit 1; }
+[[ -s "$event_image.events.log" ]] || { echo "FAIL: overcurrent stop did not preserve its event log"; exit 1; }
+grep -q "STOP ELECTRICAL FAULT" "$event_image.events.log" || { echo "FAIL: overcurrent reason missing from event log"; exit 1; }
 dmsetup remove "$event_dm"
 echo "PASS: techPowerDetector overcurrent event stopped imaging and preserved the session."
 echo "LIMITATION: this is a block-layer disconnect/re-enumeration simulation, not physical USB bus removal or power cycling."
