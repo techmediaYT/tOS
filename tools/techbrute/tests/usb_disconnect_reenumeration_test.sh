@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# Safe virtual USB disconnect/re-enumeration test for techBrute.
+# Uses only a disposable image, read-only loop backing, device-mapper and tmpfs.
+set -Eeuo pipefail
+: "${TECHBRUTE_BIN:?set TECHBRUTE_BIN}" "${TEST_OUTPUT:?set TEST_OUTPUT}"
+for t in truncate mkfs.ext4 losetup dmsetup blockdev mount umount findmnt timeout udevadm; do
+  command -v "$t" >/dev/null || { echo "missing dependency: $t" >&2; exit 77; }
+done
+[[ -x "$TECHBRUTE_BIN" && $EUID -eq 0 ]] || exit 77
+work=$(mktemp -d)
+src_mount="$work/source"
+dest="$work/recovery"
+loop=""
+dm="tbrute_usb_$$"
+replacement="tbrute_reenum_$$"
+udev_log="$TEST_OUTPUT/udev-events.log"
+mkdir -p "$src_mount" "$dest" "$TEST_OUTPUT"
+monitor_pid=""
+rescue_pid=""
+cleanup() {
+  set +e
+  [[ -z "$rescue_pid" ]] || kill "$rescue_pid" 2>/dev/null
+  [[ -z "$monitor_pid" ]] || kill "$monitor_pid" 2>/dev/null
+  dmsetup remove "$replacement" 2>/dev/null
+  dmsetup remove "$dm" 2>/dev/null
+  [[ -z "$loop" ]] || losetup -d "$loop"
+  mountpoint -q "$dest" && umount "$dest"
+  mountpoint -q "$src_mount" && umount "$src_mount"
+  rm -rf "$work"
+}
+trap cleanup EXIT
+mount -t tmpfs -o size=1G,mode=0755 tmpfs "$dest"
+image="$work/virtual-usb.img"
+truncate -s 256M "$image"
+mkfs.ext4 -F -q "$image"
+loop=$(losetup --find --show "$image")
+mount "$loop" "$src_mount"
+mkdir -p "$src_mount/payload"
+dd if=/dev/urandom of="$src_mount/payload/test.bin" bs=1M count=32 status=none
+sync
+umount "$src_mount"
+losetup -d "$loop"; loop=""
+loop=$(losetup --find --show --read-only "$image")
+sectors=$(blockdev --getsz "$loop")
+dmsetup create "$dm" --table "0 $sectors linear $loop 0"
+src="/dev/mapper/$dm"
+echo "[disconnect-test] disposable virtual USB: $src ($sectors sectors)"
+udevadm monitor --kernel --udev --subsystem-match=block >"$udev_log" 2>&1 &
+monitor_pid=$!
+sleep 1
+# Start techBrute itself. The recovery image, mapfile and identity record live on tmpfs.
+printf 'RECOVER\nRETRY\n' | env TECHBRUTE_TEST_MODE=1 "$TECHBRUTE_BIN" rescue-image "$src" "$dest/recovery.img" >"$TEST_OUTPUT/techbrute-interrupted.log" 2>&1 &
+rescue_pid=$!
+for _ in $(seq 1 100); do
+  [[ -s "$dest/recovery.img.map" ]] && break
+  kill -0 "$rescue_pid" 2>/dev/null || break
+  sleep 0.05
+done
+[[ -s "$dest/recovery.img.map" ]] || { cat "$TEST_OUTPUT/techbrute-interrupted.log"; echo "FAIL: techBrute did not create its mapfile"; exit 1; }
+# Simulate sudden media failure while techBrute/ddrescue has the device open:
+# suspend I/O, replace the active table with an EIO target, then resume.
+dmsetup suspend "$dm"
+dmsetup load "$dm" --table "0 $sectors error"
+dmsetup resume "$dm"
+set +e
+wait "$rescue_pid"
+rescue_rc=$?
+set -e
+rescue_pid=""
+cat "$TEST_OUTPUT/techbrute-interrupted.log"
+echo "[disconnect-test] interrupted techBrute exit=$rescue_rc"
+[[ -s "$dest/recovery.img.map" ]] || { echo "FAIL: mapfile was lost after disconnect"; exit 1; }
+[[ -s "$dest/recovery.img.techbrute-source" ]] || { echo "FAIL: source identity record was lost"; exit 1; }
+cp "$dest/recovery.img.map" "$TEST_OUTPUT/mapfile-after-disconnect"
+cp "$dest/recovery.img.techbrute-source" "$TEST_OUTPUT/source-identity-before-reenumeration"
+# Remove the vanished device node and create a replacement under a new name.
+dmsetup remove "$dm"
+for _ in $(seq 1 50); do [[ ! -e "$src" ]] && break; sleep 0.05; done
+[[ ! -e "$src" ]] || { echo "FAIL: old /dev/mapper node still exists after removal"; exit 1; }
+dmsetup create "$replacement" --table "0 $sectors linear $loop 0"
+newsrc="/dev/mapper/$replacement"
+echo "[disconnect-test] re-enumerated device node: $newsrc"
+# A different kernel device identity/name must NOT silently inherit the old session.
+set +e
+printf 'RECOVER\n' | env TECHBRUTE_TEST_MODE=1 timeout 15s "$TECHBRUTE_BIN" resume "$newsrc" "$dest/recovery.img" >"$TEST_OUTPUT/re-enumeration-resume.log" 2>&1
+resume_rc=$?
+set -e
+cat "$TEST_OUTPUT/re-enumeration-resume.log"
+if [[ $resume_rc -eq 0 ]] || ! grep -qi "source identity" "$TEST_OUTPUT/re-enumeration-resume.log"; then
+  echo "FAIL: techBrute did not refuse resume against a different device identity"
+  exit 1
+fi
+cmp -s "$TEST_OUTPUT/mapfile-after-disconnect" "$dest/recovery.img.map" || { echo "FAIL: mapfile changed during rejected re-enumeration"; exit 1; }
+echo "PASS: disconnect caused I/O failure; image/map/identity persisted; old node disappeared; new node was rejected for resume."
+echo "LIMITATION: this is a block-layer disconnect/re-enumeration simulation, not physical USB bus removal or power cycling."
