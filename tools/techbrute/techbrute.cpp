@@ -175,7 +175,13 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath) {
     }
     if(!dh) std::cerr<<"WARNING: destination SMART health is unknown. Install smartmontools and assess the drive before recovery.\n";
     std::error_code ec; auto space=fs::space(parent,ec);
-    if(!ec) std::cout<<"Destination available: "<<human_size(std::to_string(space.available))<<". Ensure it exceeds the source capacity ("<<human_size(src.size)<<").\n";
+    if(ec) throw std::runtime_error("cannot determine destination free space");
+    unsigned long long required=0; try { required=std::stoull(src.size); } catch(...) { throw std::runtime_error("cannot determine source capacity"); }
+    std::cout<<"Destination available: "<<human_size(std::to_string(space.available))<<".\n";
+    if(space.available<required) throw std::runtime_error("destination does not have enough free space for a full raw image");
+    auto sh=smart_health(src.path);
+    if(sh && !*sh) std::cerr<<"WARNING: source SMART health reports failure. Minimize power cycles; imaging will use a low-stress first pass.\n";
+    else if(!sh) std::cerr<<"Source SMART health is unknown or unsupported.\n";
     std::cout<<"Source: "<<src.path<<" ("<<human_size(src.size)<<")\nImage: "<<out<<"\nMap: "<<map<<"\n";
     std::cout<<"This creates a disk image on a separate filesystem. It does not repair or modify the source.\n";
     std::cout<<"Type RECOVER to start the first, low-stress pass: "; std::string answer; std::cin>>answer;
@@ -183,8 +189,12 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath) {
     int rc=command({"ddrescue","--force","--no-scrape",src.path,out.string(),map.string()});
     if(rc!=0) { std::cerr<<"Initial pass stopped with status "<<rc<<". Re-run the same command to resume from the mapfile.\n"; return rc; }
     std::cout<<"Initial pass complete. The mapfile is retained for resumable follow-up.\n";
+    auto after=smart_health(src.path);
+    if(after && !*after) std::cerr<<"WARNING: source health is failing after the first pass. Consider stopping rather than retrying.\n";
     std::cout<<"Run the retry phase now? It can stress failing media. Type RETRY to continue: "; answer.clear(); std::cin>>answer;
     if(answer=="RETRY") {
+        auto beforeRetry=smart_health(src.path);
+        if(beforeRetry && !*beforeRetry) { std::cerr<<"Retry cancelled: source SMART health is failing. Preserve the current image and mapfile.\n"; return 3; }
         int rr=command({"ddrescue","--direct","--force","--retry-passes=3",src.path,out.string(),map.string()});
         if(rr!=0) { std::cerr<<"Retry phase stopped with status "<<rr<<"; rerun to resume.\n"; return rr; }
     } else std::cout<<"Retry phase skipped. You can resume later with the same source, image, and mapfile.\n";
