@@ -14,6 +14,13 @@ install(TARGETS techbrute RUNTIME DESTINATION bin)
 add_executable(techpowerdetector techpowerdetector.cpp)
 target_compile_options(techpowerdetector PRIVATE -Wall -Wextra -Wpedantic)
 install(TARGETS techpowerdetector RUNTIME DESTINATION bin)
+
+# Independent policy broker owns the privileged USB port-control boundary.
+add_executable(techportbroker techportbroker.cpp)
+target_compile_options(techportbroker PRIVATE -Wall -Wextra -Wpedantic)
+install(TARGETS techportbroker RUNTIME DESTINATION bin)
+install(FILES techportbroker.service DESTINATION lib/systemd/system)
+install(FILES techpowerdetector.sysusers DESTINATION lib/sysusers.d)
 install(FILES techpowerdetector.conf.example
     DESTINATION etc RENAME techpowerdetector.conf.example)
 install(FILES techpowerdetector.service
