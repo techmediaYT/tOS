@@ -179,11 +179,14 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
         while(std::getline(meta,line)) { auto pos=line.find('='); if(pos!=std::string::npos) saved[line.substr(0,pos)]=line.substr(pos+1); }
         const auto& physical=physical_device(src,ds);
         auto same=[&](const std::string& key,const std::string& now){return saved.count(key) && saved[key]==now;};
-        if(!same("size",physical.size) ||
-           ((!physical.serial.empty() || !physical.wwn.empty()) &&
-            !(same("serial",physical.serial) || same("wwn",physical.wwn))) ||
-           ((physical.serial.empty() && physical.wwn.empty()) &&
-            (!same("model",physical.model) || !same("vendor",physical.vendor))))
+        bool stableIdentityMatches=false;
+        if(saved.count("serial") && !saved["serial"].empty())
+            stableIdentityMatches=same("serial",physical.serial);
+        else if(saved.count("wwn") && !saved["wwn"].empty())
+            stableIdentityMatches=same("wwn",physical.wwn);
+        else
+            stableIdentityMatches=same("model",physical.model) && same("vendor",physical.vendor);
+        if(!same("size",physical.size) || !stableIdentityMatches)
             throw std::runtime_error("REFUSED: source identity does not match the device recorded when this image was created");
         std::cout<<"Verified source identity against saved image metadata. Resuming existing ddrescue map.\\n";
     } else {
