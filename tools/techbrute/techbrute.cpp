@@ -179,14 +179,10 @@ static int command(const std::vector<std::string>& args) {
 }
 static std::string classify_kernel_failure(std::string message) {
     std::transform(message.begin(),message.end(),message.begin(),[](unsigned char c){return (char)std::tolower(c);});
-    if(message.find("over-current")!=std::string::npos || message.find("overcurrent")!=std::string::npos)
-        return "USB OVERCURRENT — host kernel reported an over-current condition. I/O stopped; do not reset or power-cycle the port. Inspect the hardware before reconnecting.";
     if(message.find("xhci")!=std::string::npos && (message.find("died")!=std::string::npos || message.find("halt")!=std::string::npos || message.find("controller")!=std::string::npos))
-        return "USB CONTROLLER FAILURE — host controller reported a fatal/reset condition. I/O stopped; preserve the session.";
-    if(message.find("port")!=std::string::npos && (message.find("disabled")!=std::string::npos || message.find("power")!=std::string::npos))
-        return "USB PORT POWER/PORT FAILURE — kernel reports a disabled or unpowered port. I/O stopped; do not force repeated resets.";
+        return "USB CONTROLLER/TRANSPORT FAILURE — kernel reports a controller fault; electrical diagnosis is delegated to techPowerDetector.";
     if(message.find("unable to enumerate")!=std::string::npos || message.find("device descriptor")!=std::string::npos || (message.find("reset")!=std::string::npos && message.find("failed")!=std::string::npos))
-        return "USB ENUMERATION/RESET FAILURE — controller could not reset or enumerate the device. I/O stopped; preserve the recovery session.";
+        return "USB ENUMERATION/RESET FAILURE — electrical diagnosis is delegated to techPowerDetector.";
     if((message.find("usb")!=std::string::npos || message.find("uas")!=std::string::npos || message.find("usb-storage")!=std::string::npos) &&
        (message.find("i/o error")!=std::string::npos || message.find("timed out")!=std::string::npos || message.find("timeout")!=std::string::npos || message.find("error -")!=std::string::npos || message.find("abort")!=std::string::npos))
         return "USB TRANSPORT/COMMUNICATION FAILURE — kernel reports USB/UAS errors or timeouts. I/O stopped; preserve the mapfile and avoid repeated retries.";
@@ -215,7 +211,7 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
     int status=0;
     const int kmsgFd=open("/dev/kmsg",O_RDONLY|O_NONBLOCK|O_CLOEXEC);
     if(kmsgFd>=0) (void)lseek(kmsgFd,0,SEEK_END);
-    if(kmsgFd<0 && !testVirtualSource) std::cerr<<"WARNING: kernel event monitor unavailable; /dev/kmsg could not be opened. USB overcurrent/controller events may not be observed.\n";
+    if(kmsgFd<0 && !testVirtualSource) std::cerr<<"WARNING: kernel event monitor unavailable; /dev/kmsg could not be opened. USB transport/controller events may not be observed. Electrical monitoring belongs to techPowerDetector.\n";
     const std::string usbPortToken=fs::path(usbPortPath).filename().string();
     bool testEventConsumed=false;
     auto stopForDeviceFailure=[&](const std::string& reason) {
