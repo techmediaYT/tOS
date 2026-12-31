@@ -59,18 +59,36 @@ This creates `/recovery/techBrute/YYYY-MM-DD/dev/sdX/` with `Images/`, `Logs/`, 
 
 Run a standalone diagnostic report with `techbrute report /dev/sdX [report.txt]`. Detection is best-effort: missing permissions/tools are reported as unavailable. Metadata anomalies are not proof of counterfeit capacity; techBrute deliberately does not run destructive capacity tests on the source.
 
-### techPowerDetector electrical telemetry
+### techPowerDetector and techPortBroker
 
-The native **techPowerDetector** daemon and separate root-owned **techPortBroker** are built and installed with techBrute. tPD runs as an unprivileged dedicated account and can publish telemetry only; it cannot request port operations. It reads explicitly configured outgoing-voltage/current and incoming-voltage/current sensor attributes from Linux sysfs, evaluates administrator-supplied hardware-specific limits, optionally reads a digital short-circuit flag, and sends port-scoped JSON datagrams to `/run/techbrute/techpowerdetector.sock`. It never fabricates sensor values, writes sensor sysfs, or directly resets/power-cycles USB ports. techBrute can request allowlisted operations through `sudo techbrute port-request 1-2 STATUS
+The native **techPowerDetector** daemon and separate root-owned **techPortBroker** are built and installed with techBrute. tPD runs as an unprivileged dedicated account and can publish telemetry only; it cannot request port operations. It reads explicitly configured outgoing-voltage/current and incoming-voltage/current sensor attributes from Linux sysfs and sends port-scoped events to techBrute and the broker. It never fabricates sensor values, writes sensor sysfs, or directly resets/power-cycles USB ports.
+
+After installation, copy the example configuration, add only hardware-verified sensor paths and thresholds, create the service account, then enable both services:
+
+```sh
+sudo install -Dm644 /usr/local/etc/techpowerdetector.conf.example /etc/techpowerdetector.conf
+sudoedit /etc/techpowerdetector.conf
+sudo systemd-sysusers /usr/local/lib/sysusers.d/techpowerdetector.sysusers
+sudo systemctl daemon-reload
+sudo systemctl enable --now techportbroker.service
+sudo systemctl enable --now techpowerdetector.service
+```
+
+techBrute communicates with the broker using allowlisted requests:
+
+```sh
+sudo techbrute port-request 1-2 STATUS
 sudo techbrute port-request 1-2 DISABLE_PORT
 sudo techbrute port-request 1-2 ENABLE_PORT
 sudo techbrute port-request 1-2 RESET_PORT
-sudo techbrute port-request 1-2 REENUMERATE`; broker authorization uses kernel peer credentials. If the machine exposes no calibrated per-port sensors, this feature cannot provide electrical protection.
+sudo techbrute port-request 1-2 REENUMERATE
+```
 
-After installation, copy `/usr/local/etc/techpowerdetector.conf.example` to `/etc/techpowerdetector.conf`, replace every example path and threshold using the actual controller/sensor documentation, then run `sudo systemd-sysusers /usr/local/lib/sysusers.d/techpowerdetector.sysusers\nsudo systemctl daemon-reload\nsudo systemctl enable --now techportbroker.service techpowerdetector.service`. The service refuses incomplete/non-sysfs configurations and latches faults until an operator inspects the hardware and restarts it. It emits MONITOR_READY and TELEMETRY_OK only while all configured measurements are valid and inside the configured safety envelope. Physical-device imaging fails closed unless techBrute receives a port-matched MONITOR_READY and continuing TELEMETRY_OK heartbeats; faults stop imaging and preserve the mapfile/session.
+The broker authenticates local peer credentials, accepts telemetry only from the dedicated tPD account, rejects arbitrary operations, and persists fault latches. Healthy telemetry cannot clear a fault. Physical imaging also requires the broker to independently authorize a safe state.
 
-The broker currently denies physical operations because no board-specific validated hardware backend is installed; this is intentional fail-closed behavior, not a simulated success. Faults latch and healthy telemetry cannot clear them. The broker security workflow tests separation of privileges, operation allowlisting, fault latching and refusal of unsafe actions. See [TECHPOWERDETECTOR_PROTOCOL.md](techbrute/TECHPOWERDETECTOR_PROTOCOL.md) for the event contract, units, thresholds and limitations. Actual sensor availability, calibration, thresholds and physical port-control behavior remain board-specific and require hardware validation; a short circuit can only be detected if the board exposes a corresponding signal or a validated current limit trips.
+**Current limitation:** no board-specific validated USB power-control backend is installed. Therefore the broker denies all physical port operations and reports `CONTROL_BACKEND_UNAVAILABLE`; physical imaging is blocked rather than relying solely on tPD's potentially compromised safety claim. The broker must own any future privileged hardware adapter. Never test a short circuit by physically shorting a port.
 
+See [TECHPOWERDETECTOR_PROTOCOL.md](techbrute/TECHPOWERDETECTOR_PROTOCOL.md) for the protocol, units, thresholds and limitations.
 ### Real hardware failure detection
 
 This functionality is part of the installed Linux CLI, not just the virtual-device test. `techbrute device-state /dev/sdX [expected-VID:PID]` checks whether the block node exists, makes a bounded read-only capacity request, and can compare the current USB VID:PID against the expected value. USB identity is read from the real sysfs USB-device ancestry; resume also compares the recorded USB Hardware ID before starting ddrescue. During imaging, techBrute watches for the block node disappearing and checks the bounded block-capacity ioctl every five seconds. On disconnect or failed communication check it terminates the ddrescue process group and preserves the raw image, mapfile, and source identity record.
