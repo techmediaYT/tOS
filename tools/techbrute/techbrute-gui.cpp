@@ -344,8 +344,6 @@ private:
             append(QString("\n[techBrute exited with status %1]\n").arg(code));
             const QString observedDeviceStatus = status_->text();
             const QString observedDeviceStyle = status_->styleSheet();
-            const QString observedDeviceStatus = status_->text();
-            const QString observedDeviceStyle = status_->styleSheet();
             setBusy(false, {});
             if (activeMode_ == "device-state" && observedDeviceStatus != "●  Working") {
                 status_->setText(observedDeviceStatus);
