@@ -15,6 +15,11 @@ add_executable(techpowerdetector techpowerdetector.cpp)
 target_compile_options(techpowerdetector PRIVATE -Wall -Wextra -Wpedantic)
 install(TARGETS techpowerdetector RUNTIME DESTINATION bin)
 
+# systemd ExecStopPost notifier: reports normal exits, signals and OOM kills.
+add_executable(techpowerdetector-exit-notify techpowerdetector_exit_notify.cpp)
+target_compile_options(techpowerdetector-exit-notify PRIVATE -Wall -Wextra -Wpedantic)
+install(TARGETS techpowerdetector-exit-notify RUNTIME DESTINATION bin)
+
 # Independent policy broker owns the privileged USB port-control boundary.
 add_executable(techportbroker techportbroker.cpp)
 target_compile_options(techportbroker PRIVATE -Wall -Wextra -Wpedantic)

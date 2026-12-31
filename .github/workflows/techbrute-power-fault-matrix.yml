@@ -2,6 +2,10 @@ name: techBrute electrical power fault matrix
 
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - 'tools/techbrute/**'
+      - '.github/workflows/techbrute-power-fault-matrix.yml'
   push:
     branches: [main]
     paths:
@@ -33,6 +37,12 @@ jobs:
           test -x build/techbrute/techbrute
           test -x build/techbrute/techpowerdetector
           test -x build/techbrute/techportbroker
+
+      - name: Test tPD signal, service and OOM termination handling
+        run: |
+          python3 tools/techbrute/tests/techbrute_tpd_termination_test.py
+          cmake --build build/techbrute --target techpowerdetector-exit-notify --parallel 2
+          test -x build/techbrute/techpowerdetector-exit-notify
 
       - name: Compile isolated tPD sensor evaluator test
         run: |

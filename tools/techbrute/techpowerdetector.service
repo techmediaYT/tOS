@@ -7,6 +7,7 @@ Requires=techportbroker.service
 [Service]
 Type=simple
 ExecStart=/usr/local/bin/techpowerdetector --config /etc/techpowerdetector.conf
+ExecStopPost=/usr/local/bin/techpowerdetector-exit-notify
 Restart=on-failure
 RestartSec=3
 User=techpowerdetector
