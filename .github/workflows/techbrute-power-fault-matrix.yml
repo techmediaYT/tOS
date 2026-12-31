@@ -46,6 +46,10 @@ jobs:
           mkdir -p power-fault-matrix-report
           sudo python3 tools/techbrute/tests/techbrute_tpd_live_termination_test.py 2>&1 | tee power-fault-matrix-report/tpd-live-termination.log
 
+      - name: Exercise real systemd ExecStopPost and cgroup OOM kill
+        run: |
+          sudo python3 tools/techbrute/tests/techbrute_tpd_systemd_integration_test.py 2>&1 | tee power-fault-matrix-report/tpd-systemd-integration.log
+
       - name: Compile isolated tPD sensor evaluator test
         run: |
           g++ -std=c++17 -pthread tools/techbrute/tests/techpowerdetector_sensor_test.cpp -o /tmp/techpowerdetector-sensor-test
