@@ -1,0 +1,95 @@
+import hashlib
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from tools.toserkscan import assess
+
+
+class ToserkscanTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        (self.root / "etc").mkdir()
+        (self.root / "usr/lib/tos").mkdir(parents=True)
+        (self.root / "etc/tos-release").write_text("ID=tos\n")
+        self.key = self.root / "trusted.pub"
+        self.key.write_text("test key")
+        self.payload = self.root / "usr/lib/tos/core.bin"
+        self.payload.write_bytes(b"known-good")
+        self.manifest = self.root / "usr/lib/tos/integrity.manifest.json"
+        self.signature = self.root / "usr/lib/tos/integrity.manifest.sig"
+        self.signature.write_bytes(b"test signature")
+        self.write_manifest([{
+            "path": "usr/lib/tos/core.bin",
+            "sha256": hashlib.sha256(b"known-good").hexdigest(),
+            "critical": True,
+        }])
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def write_manifest(self, files):
+        self.manifest.write_text(json.dumps({"format": 1, "files": files}))
+
+    def verify_ok(self, *args, **kwargs):
+        class Result:
+            returncode = 0
+            stdout = "Verified OK"
+            stderr = ""
+        return Result()
+
+    @patch("tools.toserkscan.subprocess.run")
+    def test_valid_installation_is_healthy(self, run):
+        run.side_effect = self.verify_ok
+        result = assess(self.root, self.key)
+        self.assertEqual(result.status, "healthy")
+
+    @patch("tools.toserkscan.subprocess.run")
+    def test_critical_file_mismatch_is_critical(self, run):
+        run.side_effect = self.verify_ok
+        self.payload.write_bytes(b"modified")
+        result = assess(self.root, self.key)
+        self.assertEqual(result.status, "critical")
+
+    @patch("tools.toserkscan.subprocess.run")
+    def test_noncritical_file_mismatch_is_degraded(self, run):
+        run.side_effect = self.verify_ok
+        self.write_manifest([{
+            "path": "usr/lib/tos/core.bin",
+            "sha256": hashlib.sha256(b"other").hexdigest(),
+            "critical": False,
+        }])
+        result = assess(self.root, self.key)
+        self.assertEqual(result.status, "degraded")
+
+    @patch("tools.toserkscan.subprocess.run")
+    def test_bad_signature_is_critical(self, run):
+        class Result:
+            returncode = 1
+            stdout = ""
+            stderr = "Verification failure"
+        run.return_value = Result()
+        result = assess(self.root, self.key)
+        self.assertEqual(result.status, "critical")
+
+    @patch("tools.toserkscan.subprocess.run")
+    def test_manifest_path_traversal_is_critical(self, run):
+        run.side_effect = self.verify_ok
+        self.write_manifest([{
+            "path": "../outside",
+            "sha256": "0" * 64,
+            "critical": True,
+        }])
+        result = assess(self.root, self.key)
+        self.assertEqual(result.status, "critical")
+
+    def test_non_tos_root_is_ignored(self):
+        (self.root / "etc/tos-release").write_text("ID=ubuntu\n")
+        self.assertIsNone(assess(self.root, self.key))
+
+
+if __name__ == "__main__":
+    unittest.main()
