@@ -59,6 +59,12 @@ This creates `/recovery/techBrute/YYYY-MM-DD/dev/sdX/` with `Images/`, `Logs/`, 
 
 Run a standalone diagnostic report with `techbrute report /dev/sdX [report.txt]`. Detection is best-effort: missing permissions/tools are reported as unavailable. Metadata anomalies are not proof of counterfeit capacity; techBrute deliberately does not run destructive capacity tests on the source.
 
+### techPowerDetector electrical telemetry
+
+Electrical sensing is owned by the separate **techPowerDetector** service. It monitors outgoing power and incoming electrical conditions and sends port-scoped JSON datagrams to `/run/techbrute/techpowerdetector.sock`. techBrute consumes those events and stops imaging while preserving the mapfile/session for overcurrent, short circuit, undervoltage, brownout, surge, power-limit, sensor-fault, or telemetry-loss conditions. Physical-device imaging fails closed if it cannot acquire the receiver socket. techBrute does not infer electrical faults from generic kernel messages and does not reset or power-cycle USB ports.
+
+See [TECHPOWERDETECTOR_PROTOCOL.md](techbrute/TECHPOWERDETECTOR_PROTOCOL.md) for the sender contract. This is the techBrute receiver only; detector-side sensors, calibration, sender daemon and real hardware validation must be delivered separately before claiming end-to-end electrical protection.
+
 ### Real hardware failure detection
 
 This functionality is part of the installed Linux CLI, not just the virtual-device test. `techbrute device-state /dev/sdX [expected-VID:PID]` checks whether the block node exists, makes a bounded read-only capacity request, and can compare the current USB VID:PID against the expected value. USB identity is read from the real sysfs USB-device ancestry; resume also compares the recorded USB Hardware ID before starting ddrescue. During imaging, techBrute watches for the block node disappearing and checks the bounded block-capacity ioctl every five seconds. On disconnect or failed communication check it terminates the ddrescue process group and preserves the raw image, mapfile, and source identity record.
