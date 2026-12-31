@@ -71,3 +71,10 @@ This is a layered recovery workflow, not a guarantee of restoration. It cannot r
 ## tOSERK scanner prototype
 
 `toserkscan.py` remains a separate read-only signed-manifest assessor. It is not part of techBrute and is not a production trust system.
+
+
+Image partition discovery:
+```bash
+techbrute partition-map /recovery/path/disk.img /recovery/path/Reports/ImagePartitionMap.txt
+```
+This reads the image with Sleuth Kit `mmls`, reports detected partition start/end sectors, and preserves raw `mmls` output when requested. It does not modify the source image.
