@@ -344,7 +344,17 @@ private:
             append(QString("\n[techBrute exited with status %1]\n").arg(code));
             const QString observedDeviceStatus = status_->text();
             const QString observedDeviceStyle = status_->styleSheet();
+            const QString observedDeviceStatus = status_->text();
+            const QString observedDeviceStyle = status_->styleSheet();
             setBusy(false, {});
+            if (activeMode_ == "device-state" && observedDeviceStatus != "●  Working") {
+                status_->setText(observedDeviceStatus);
+                status_->setStyleSheet(observedDeviceStyle);
+            }
+            if (activeMode_ == "recovery" && code != 0) {
+                status_->setText("●  Recovery stopped — session preserved");
+                status_->setStyleSheet("color:#ffaaaa;font-weight:650;padding:9px 13px;background:rgba(220,65,65,35);border-radius:12px;");
+            }
             if (activeMode_ == "device-state" && observedDeviceStatus != "●  Working") {
                 status_->setText(observedDeviceStatus);
                 status_->setStyleSheet(observedDeviceStyle);
@@ -418,7 +428,7 @@ private slots:
     void checkDeviceState() {
         const QString dev = selectedDevice();
         if (dev.isEmpty()) { QMessageBox::warning(this,"Select a device","Select a physical disk first."); return; }
-        append("Checking real Linux block-device responsiveness and USB identity for " + dev + "…\\n");
+        append("Checking real Linux block-device responsiveness and USB identity for " + dev + "…\n");
         runCommand({"device-state",dev}, "device-state");
     }
     void runDiagnostics() {
