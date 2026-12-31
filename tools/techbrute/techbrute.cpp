@@ -362,13 +362,13 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
                 if(!vid.empty() && !pid.empty() && vid+":"+pid==expectedUsbId)
                     return stopForDeviceFailure("DEVICE DETECTED — STORAGE UNAVAILABLE. The original USB device remains enumerated, but its block node disappeared.");
             }
-            return stopForDeviceFailure("DEVICE DISCONNECTED — the USB/storage block node disappeared during imaging.");
+            return stopForDeviceFailure("DEVICE MAY HAVE FAILED — DEVICE DISCONNECTED. The USB/storage block node disappeared during imaging; this is not proof of permanent hardware failure.");
         }
         if(canProbe && now>=nextBlockProbe) {
             // Bounded read-only capacity ioctl: no extra media-sector reads.
             int probeStatus=command({"timeout","3s","blockdev","--getsize64",sourcePath});
             if(probeStatus!=0)
-                return stopForDeviceFailure("DEVICE NOT RESPONDING — the block node exists, but a bounded storage-control request failed or timed out.");
+                return stopForDeviceFailure("DEVICE MAY HAVE FAILED — DEVICE NOT RESPONDING. The block node exists, but a bounded storage-control request failed or timed out; permanent failure is not yet confirmed.");
             nextBlockProbe=now+std::chrono::seconds(5);
         }
         usleep(100000);
@@ -398,7 +398,7 @@ static int device_state(const std::string& blockPath,const std::optional<std::st
                      <<" is still enumerated, but "<<blockPath<<" is absent. Do not retry I/O; preserve the recovery session.\n";
             return 3;
         }
-        std::cerr<<"CRITICAL: DEVICE DISCONNECTED. No storage block node is available at "<<blockPath<<". Preserve the recovery session.\n";
+        std::cerr<<"CRITICAL: DEVICE MAY HAVE FAILED — DEVICE DISCONNECTED. No storage block node is available at "<<blockPath<<". Preserve the recovery session.\n";
         return 3;
     }
     if(!exists_cmd("timeout") || !exists_cmd("blockdev")) {
@@ -408,7 +408,7 @@ static int device_state(const std::string& blockPath,const std::optional<std::st
     int status=0;
     auto result=run_capture({"timeout","3s","blockdev","--getsize64",blockPath},status);
     if(status!=0 || result.empty()) {
-        std::cerr<<"CRITICAL: DEVICE NOT RESPONDING. The block node exists, but a bounded storage-capacity request failed or timed out. Stop recovery I/O and preserve the session.\n";
+        std::cerr<<"CRITICAL: DEVICE MAY HAVE FAILED — DEVICE NOT RESPONDING. The block node exists, but a bounded storage-capacity request failed or timed out. Stop recovery I/O and preserve the session.\n";
         return 4;
     }
     std::cout<<"DEVICE DETECTED — STORAGE RESPONDING. Capacity: "<<trim(result.front())<<" bytes.\n";
