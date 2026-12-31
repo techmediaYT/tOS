@@ -2,6 +2,13 @@ name: techBrute port broker security test
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'tools/techbrute/**'
+      - 'README.md'
+      - 'tools/README.md'
+      - '.github/workflows/techbrute-port-broker-security.yml'
 
 permissions:
   contents: read
@@ -49,6 +56,7 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/techbrute-port-broker-report"
           set +e
           TECHPORTBROKER_BIN="$GITHUB_WORKSPACE/build/techbrute/techportbroker" \
+            TECHBRUTE_BIN="$GITHUB_WORKSPACE/build/techbrute/techbrute" \
             python3 tools/techbrute/tests/techportbroker_security_test.py 2>&1 | tee "$GITHUB_WORKSPACE/techbrute-port-broker-report/security-test.log"
           test_rc=${PIPESTATUS[0]}
           exit "$test_rc"
