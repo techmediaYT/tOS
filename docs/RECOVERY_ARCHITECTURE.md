@@ -56,9 +56,9 @@ Before risky repair, techBrute prioritizes preserving or imaging the source. It 
 
 ### tOSERK (tOS Emergency Recovery Kit)
 
-A standalone, externally bootable tOS recovery and maintenance kit, normally distributed as a Live USB image. It is the final recovery authority when installed recovery infrastructure cannot be trusted.
+A recovery-focused configuration/profile of **tOS Live**, normally distributed as an externally bootable Live USB image. It is not a separate operating-system distribution: it reuses the tOS Live base, kernel/userspace, packaging, and tDE desktop, adding recovery-focused packages, services, policies, and startup assessment. This avoids maintaining a second OS while keeping the kit independent of the installed target system. It is the final recovery authority when installed recovery infrastructure cannot be trusted.
 
-tOSERK must not depend on the installed `/`, `/base`, or `/techRecovery` to boot or operate. Its boot chain and recovery payload must be authenticated independently. It periodically verifies its own signed boot components, recovery payloads, manifests, and filesystem integrity. A running kit cannot be the sole judge of its own trustworthiness; the image must also be verifiable before boot and, where possible, by another trusted environment.
+tOSERK must not depend on the installed `/`, `/base`, or `/techRecovery` to boot or operate. Its boot chain and recovery payload must be authenticated independently. The Live image is built from the same tOS Live foundation; independence is from the target installation, not from a separately maintained OS. It periodically verifies its own signed boot components, recovery payloads, manifests, and filesystem integrity. A running kit cannot be the sole judge of its own trustworthiness; the image must also be verifiable before boot and, where possible, by another trusted environment.
 
 tOSERK is useful even when tOS is healthy. It has both:
 - **Manual Maintenance:** for a healthy installation or a user-requested maintenance task.
