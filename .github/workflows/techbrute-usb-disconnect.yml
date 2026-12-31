@@ -1,0 +1,36 @@
+name: techBrute USB disconnect test
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/techbrute-usb-disconnect.yml'
+      - 'tools/techbrute/**'
+
+permissions:
+  contents: read
+
+jobs:
+  usb-disconnect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install techBrute build and test dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake g++ qt6-base-dev qt6-wayland-dev qt6-wayland-private-dev qt6-base-private-dev sleuthkit gddrescue testdisk smartmontools util-linux dmsetup libwayland-bin e2fsprogs udev
+      - name: Configure and build techBrute
+        run: |
+          cmake -S tools/techbrute -B build/techbrute -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/techbrute --parallel 2
+      - name: Run USB disconnect and re-enumeration safety test
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/techbrute-usb-disconnect-report"
+          sudo env TECHBRUTE_BIN="$GITHUB_WORKSPACE/build/techbrute/techbrute" TEST_OUTPUT="$GITHUB_WORKSPACE/techbrute-usb-disconnect-report" bash -x tools/techbrute/tests/usb_disconnect_reenumeration_test.sh
+      - name: Upload USB disconnect report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: techbrute-usb-disconnect-report
+          path: techbrute-usb-disconnect-report/
+          if-no-files-found: warn
+          retention-days: 14
