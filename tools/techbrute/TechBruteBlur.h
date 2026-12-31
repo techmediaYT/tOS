@@ -4,12 +4,34 @@
 #include <QWindow>
 #include <QGuiApplication>
 #include <QTimer>
-#include <QRegion>
 #include <QtMath>
+#include <functional>
 #include <qpa/qplatformnativeinterface.h>
 #include <QtWaylandClient/QWaylandClientExtension>
 #include "qwayland-tech-blur-v1.h"
 #include "qwayland-wayland.h"
+
+class TechBruteBlurManager final : public QWaylandClientExtensionTemplate<TechBruteBlurManager>,
+                                   public QtWayland::tech_blur_manager_v1 {
+    Q_OBJECT
+public:
+    TechBruteBlurManager() : QWaylandClientExtensionTemplate<TechBruteBlurManager>(1) {}
+    bool supportsBlur() const { return supports_; }
+    std::function<void()> changed;
+protected:
+    void tech_blur_manager_v1_capabilities(uint32_t flags) override {
+        const bool next = (flags & 1u) != 0;
+        if (next != supports_) { supports_ = next; if (changed) changed(); }
+    }
+private:
+    bool supports_ = false;
+};
+
+class TechBruteWaylandCompositor final : public QWaylandClientExtensionTemplate<TechBruteWaylandCompositor>,
+                                         public QtWayland::wl_compositor {
+public:
+    TechBruteWaylandCompositor() : QWaylandClientExtensionTemplate<TechBruteWaylandCompositor>(4) {}
+};
 
 // Requests compositor-owned techBlur for the complete rounded application
 // surface. If the compositor does not advertise techBlur, this safely does
@@ -18,12 +40,13 @@ class TechBruteBlur final : public QObject {
     Q_OBJECT
 public:
     explicit TechBruteBlur(QWindow *window)
-        : QObject(window), window_(window), manager_(new Manager), compositor_(new Compositor) {
+        : QObject(window), window_(window), manager_(new TechBruteBlurManager),
+          compositor_(new TechBruteWaylandCompositor) {
         timer_.setSingleShot(true);
         timer_.setInterval(16);
         connect(&timer_, &QTimer::timeout, this, &TechBruteBlur::apply);
         connect(manager_, &QWaylandClientExtension::activeChanged, this, &TechBruteBlur::schedule);
-        connect(manager_, &Manager::capabilityChanged, this, &TechBruteBlur::schedule);
+        manager_->changed = [this] { schedule(); };
         connect(compositor_, &QWaylandClientExtension::activeChanged, this, &TechBruteBlur::schedule);
         connect(window_, &QWindow::visibleChanged, this, [this](bool visible) {
             if (!visible) release();
@@ -33,33 +56,9 @@ public:
         connect(window_, &QWindow::heightChanged, this, &TechBruteBlur::schedule);
         schedule();
     }
-
     ~TechBruteBlur() override { release(); }
 
 private:
-    class Manager final : public QWaylandClientExtensionTemplate<Manager>,
-                          public QtWayland::tech_blur_manager_v1 {
-        Q_OBJECT
-    public:
-        Manager() : QWaylandClientExtensionTemplate<Manager>(1) {}
-        bool supportsBlur() const { return supports_; }
-    signals:
-        void capabilityChanged();
-    protected:
-        void tech_blur_manager_v1_capabilities(uint32_t flags) override {
-            const bool next = (flags & 1u) != 0;
-            if (next != supports_) { supports_ = next; emit capabilityChanged(); }
-        }
-    private:
-        bool supports_ = false;
-    };
-
-    class Compositor final : public QWaylandClientExtensionTemplate<Compositor>,
-                             public QtWayland::wl_compositor {
-    public:
-        Compositor() : QWaylandClientExtensionTemplate<Compositor>(4) {}
-    };
-
     static void addRounded(wl_region *region, const QRect &rect, int radius) {
         if (rect.width() <= 0 || rect.height() <= 0) return;
         radius = qBound(0, radius, qMin(rect.width(), rect.height()) / 2);
@@ -74,14 +73,11 @@ private:
         }
         wl_region_add(region, rect.x(), rect.y() + radius, rect.width(), rect.height() - 2 * radius);
     }
-
     void schedule() { if (!timer_.isActive()) timer_.start(); }
-
     void release() {
         if (effect_) { tech_blur_surface_v1_destroy(effect_); effect_ = nullptr; }
         surface_ = nullptr;
     }
-
     void apply() {
         if (!window_->isVisible() || !manager_->isActive() || !manager_->supportsBlur() ||
             !compositor_->isActive()) return;
@@ -99,10 +95,9 @@ private:
         wl_region_destroy(region);
         window_->requestUpdate();
     }
-
     QWindow *window_;
-    Manager *manager_;
-    Compositor *compositor_;
+    TechBruteBlurManager *manager_;
+    TechBruteWaylandCompositor *compositor_;
     QTimer timer_;
     wl_surface *surface_ = nullptr;
     tech_blur_surface_v1 *effect_ = nullptr;
