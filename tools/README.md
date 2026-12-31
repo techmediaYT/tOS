@@ -1,46 +1,51 @@
-# Recovery tooling prototypes
+# Recovery tooling
 
-## tOSERK installation scanner
+## techBrute (native C++)
 
-`toserkscan.py` is a read-only integrity assessor. It recognizes tOS roots,
-verifies a detached SHA-256 manifest signature using a trusted public key
-supplied by the booted recovery environment, and checks each listed file.
+The native executable is in [techbrute/](techbrute/). It is built with CMake
+and does not require Python.
 
-It reports:
-- `healthy`: all checks represented by the signed manifest pass.
-- `degraded`: only explicitly non-critical file checks fail.
-- `critical`: the manifest, signature, format, or a critical file check fails.
+### Build dependencies
 
-It does not prove that the installation is free of unknown malware. It does
-not discover or mount partitions, assess storage hardware, or launch tOSERK.
-
-## techBrute storage preflight
-
-`techbrute.py` is the public CLI entry point. It currently exposes only safe,
-read-only storage inventory and source/destination separation checks:
+Debian/Ubuntu:
 
 ```sh
-python3 tools/techbrute.py list
-python3 tools/techbrute.py list --json
-python3 tools/techbrute.py check-destination /dev/sda2 /dev/sdb1
+sudo apt install build-essential cmake util-linux smartmontools gddrescue
+cmake -S tools/techbrute -B build/techbrute -DCMAKE_BUILD_TYPE=Release
+cmake --build build/techbrute --parallel
 ```
 
-The preflight resolves each selected node to a supported physical disk and
-fails closed if the physical parent cannot be established. It rejects source
-and destination partitions on the same physical disk and checks stable
-hardware identity when available. Inventory includes model, transport,
-read-only/removable flags, filesystem identifiers, and mountpoints.
-
-**No imaging, repair, formatting, file carving, or block-device writes are
-implemented yet.** The current tool must not be described as a completed data
-recovery engine. A future imaging engine must use a resumable recovery map,
-keep the source read-only, verify destination capacity and physical-device
-separation, and require explicit confirmation before any write.
-
-## Tests
-
-Run from the repository root:
+### Commands
 
 ```sh
-python3 -m unittest discover -s tests -v
+techbrute inventory
+techbrute health /dev/sdX
+sudo techbrute rescue-image /dev/sdX /mnt/recovery/disk.img
 ```
+
+The inventory reports block devices, sizes, model/vendor, transport,
+read-only/removable flags, filesystem identifiers and mountpoints. SMART
+diagnostics use smartmontools. Disk imaging uses GNU ddrescue, first with a
+low-stress no-scrape pass and optionally a separately confirmed direct retry
+pass. The ddrescue mapfile is retained to resume interrupted work.
+
+The output image and mapfile must be new paths on a filesystem mounted from a
+different physical disk than the source. The tool refuses an existing output,
+an existing mapfile, or a destination whose physical parent cannot be proven.
+A destination with a reported SMART failure is rejected with the warning:
+"This drive has signs of critical damage. We recommend to not save the recovered
+data to this drive."
+
+### Scope and safety boundaries
+
+The current native engine performs raw disk imaging only. It does not write to
+the source, format devices, rewrite partition tables, repair filesystems,
+reconstruct filesystems, carve files, or export individual files. The raw
+image is a preservation artifact for subsequent analysis. A future Structure
+Rescue / Deep Rescue layer can analyze that image read-only and recover
+directory trees or carved files to a separate healthy destination.
+
+## tOSERK scanner prototype
+
+`toserkscan.py` remains a separate read-only signed-manifest assessor. It is
+not part of techBrute and is not a production trust system.
