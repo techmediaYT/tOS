@@ -21,6 +21,7 @@ jobs:
           grep -q "structure-rescue" /tmp/techbrute-help.txt
           grep -q "filesystem-info" /tmp/techbrute-help.txt
           grep -q "prepare-session" /tmp/techbrute-help.txt
+          grep -q "report /dev/sdX" /tmp/techbrute-help.txt
           tsk_recover -V
           mmls -V
           fsstat -V
