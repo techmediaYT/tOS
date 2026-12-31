@@ -331,6 +331,100 @@ static int structure_rescue(const std::string& image,const std::string& destinat
 }
 
 
+
+static void print_device_diagnostics(std::ostream& out,const Device& source,const std::vector<Device>& ds) {
+    const auto& physical=physical_device(source,ds);
+    out<<"techBrute advanced device detection\n";
+    out<<"Captured: "<<std::time(nullptr)<<" (Unix time)\n";
+    out<<"Requested device: "<<source.path<<"\nPhysical device: "<<physical.path<<"\n";
+    out<<"Device type: "<<source.type<<"\nModel: "<<physical.model<<"\nVendor: "<<physical.vendor
+       <<"\nSerial: "<<physical.serial<<"\nWWN: "<<physical.wwn<<"\nTransport: "<<physical.tran
+       <<"\nCapacity bytes: "<<physical.size<<"\nCapacity human: "<<human_size(physical.size)
+       <<"\nMajor:Minor: "<<physical.majmin<<"\nRemovable: "<<physical.rm
+       <<"\nRead-only: "<<physical.ro<<"\n";
+    out<<"Identity assessment: ";
+    auto generic=[](std::string v) {
+        std::transform(v.begin(),v.end(),v.begin(),[](unsigned char c){return (char)std::toupper(c);});
+        return v.empty() || v=="UNKNOWN" || v=="USB DEVICE" || v=="DEFAULT STRING" ||
+               v.rfind("DISK ",0)==0 || v=="TO BE FILLED BY O.E.M.";
+    };
+    if(generic(physical.model) || generic(physical.vendor) || generic(physical.serial))
+        out<<"INCOMPLETE / GENERIC IDENTIFIERS — obtain the exact make/model/serial from the manufacturer if available.\n";
+    else out<<"manufacturer/model/serial fields are populated; verify against the physical label.\n";
+    auto health=smart_health(physical.path);
+    out<<"SMART overall health: ";
+    if(!health) out<<"UNKNOWN or unsupported\n";
+    else out<<(*health?"PASSED":"FAILING")<<"\n";
+    out<<"\n--- udev properties (best effort) ---\n";
+    if(exists_cmd("udevadm")) {
+        int st=0; auto lines=run_capture({"udevadm","info","--query=all","--name",physical.path},st);
+        for(const auto& line:lines) out<<line;
+        if(st!=0) out<<"udevadm query unavailable (status "<<st<<")\n";
+    } else out<<"udevadm unavailable\n";
+    out<<"\n--- USB topology / negotiated speed (best effort) ---\n";
+    if(exists_cmd("lsusb")) {
+        int st=0; auto lines=run_capture({"lsusb","-t"},st);
+        for(const auto& line:lines) out<<line;
+        if(st!=0) out<<"lsusb topology unavailable\n";
+    } else out<<"lsusb unavailable\n";
+    out<<"\n--- sysfs device attributes ---\n";
+    fs::path sys=fs::path("/sys/class/block")/physical.name/"device";
+    std::error_code ec;
+    fs::path resolved=fs::canonical(sys,ec);
+    if(!ec) {
+        out<<"sysfs device path: "<<resolved<<"\n";
+        for(const char* attr:{"vendor","model","rev","serial","state","speed"}) {
+            std::ifstream in(resolved/attr);
+            std::string value;
+            if(in && std::getline(in,value)) out<<attr<<": "<<trim(value)<<"\n";
+        }
+    } else out<<"sysfs device metadata unavailable\n";
+    out<<"\n--- SMART extended report (best effort) ---\n";
+    if(exists_cmd("smartctl")) {
+        int st=0; auto lines=run_capture({"smartctl","-x",physical.path},st);
+        for(const auto& line:lines) out<<line;
+        if(st!=0) out<<"smartctl -x returned status "<<st<<" (some bits may indicate warnings).\n";
+    } else out<<"smartmontools not installed\n";
+    out<<"\n--- related kernel messages (best effort) ---\n";
+    if(exists_cmd("journalctl")) {
+        int st=0; auto lines=run_capture({"journalctl","-k","-b","--no-pager","-o","short-iso"},st);
+        size_t matched=0;
+        for(const auto& line:lines) {
+            if(line.find(physical.name)!=std::string::npos ||
+               (!physical.serial.empty() && line.find(physical.serial)!=std::string::npos) ||
+               line.find("usb")!=std::string::npos || line.find("uas")!=std::string::npos) {
+                out<<line; if(++matched>=500) break;
+            }
+        }
+        if(!matched) out<<"No matching current-boot kernel messages found (or access unavailable).\n";
+    } else out<<"journalctl unavailable\n";
+    out<<"\n--- partition inventory ---\n";
+    for(const auto& d:ds) if(d.type=="part" && root_disk(d,ds)==physical.majmin)
+        out<<d.path<<" size="<<human_size(d.size)<<" fstype="<<d.fstype
+           <<" uuid="<<d.uuid<<" maj:min="<<d.majmin<<" mounts="<<d.mounts<<"\n";
+    out<<"\nSafety note: identity/capacity metadata is diagnostic, not proof of genuine capacity. "
+          "No destructive capacity test is run against the source device.\n";
+}
+static int report_device(const std::string& sourcePath,const std::optional<std::string>& outputPath) {
+    auto ds=devices();
+    const auto& source=find_device(ds,sourcePath);
+    if(source.type!="disk" && source.type!="part")
+        throw std::runtime_error("report requires a disk or partition device");
+    if(outputPath) {
+        fs::path p=*outputPath;
+        if(p.empty() || p.filename().empty()) throw std::runtime_error("report output must be a file path");
+        if(fs::exists(p)) throw std::runtime_error("refusing to overwrite an existing report");
+        fs::path parent=p.parent_path(); if(parent.empty()) parent=".";
+        if(!fs::exists(parent) || !fs::is_directory(parent)) throw std::runtime_error("report parent directory does not exist");
+        std::ofstream out(p);
+        if(!out) throw std::runtime_error("cannot create report file");
+        print_device_diagnostics(out,source,ds);
+        if(!out.good()) throw std::runtime_error("failed while writing report");
+        std::cout<<"Report written: "<<p<<"\n";
+    } else print_device_diagnostics(std::cout,source,ds);
+    return 0;
+}
+
 static int prepare_session(const std::string& sourcePath,const std::string& recoveryRoot) {
     if(geteuid()!=0) throw std::runtime_error("session preparation requires root so device identities and destination health can be verified");
     auto ds=devices();
@@ -361,20 +455,48 @@ static int prepare_session(const std::string& sourcePath,const std::string& reco
     fs::create_directories(session/"Images",ec); if(ec) throw std::runtime_error("cannot create Images directory: "+ec.message());
     fs::create_directories(session/"Logs",ec); if(ec) throw std::runtime_error("cannot create Logs directory: "+ec.message());
     fs::create_directories(session/"Reports",ec); if(ec) throw std::runtime_error("cannot create Reports directory: "+ec.message());
-    std::cout<<"Recovery session prepared: "<<session<<"\\n";
+    std::cout<<"Recovery session prepared: "<<session<<"\n";
+    std::ofstream deviceReport(session/"Reports"/"DeviceReport.txt");
+    if(!deviceReport) throw std::runtime_error("cannot create DeviceReport.txt");
+    print_device_diagnostics(deviceReport,source,ds);
+    deviceReport.close();
+    std::ofstream detection(session/"Logs"/"Detection.txt");
+    if(!detection) throw std::runtime_error("cannot create Detection.txt");
+    print_device_diagnostics(detection,source,ds);
+    detection.close();
+    size_t partitionIndex=0;
+    std::ofstream mapping(session/"Reports"/"PartitionMap.txt");
+    if(!mapping) throw std::runtime_error("cannot create PartitionMap.txt");
+    mapping<<"techBrute partition mapping for "<<source.path<<"\n";
     for(const auto& partition:ds) {
         if(partition.type=="part" && root_disk(partition,ds)==physical.majmin) {
-            fs::path partDir=session/partition.name;
+            ++partitionIndex;
+            std::ostringstream label; label<<"par"<<partitionIndex;
+            fs::path partDir=session/label.str();
             fs::create_directories(partDir/"Structure",ec);
             if(ec) throw std::runtime_error("cannot create "+partDir.string()+": "+ec.message());
             fs::create_directories(partDir/"Deep",ec);
             if(ec) throw std::runtime_error("cannot create "+partDir.string()+": "+ec.message());
-            std::cout<<"  "<<(partDir/"")<<"\\n";
+            mapping<<label.str()<<" = "<<partition.path<<" | size="<<partition.size
+                   <<" | fstype="<<partition.fstype<<" | uuid="<<partition.uuid
+                   <<" | maj:min="<<partition.majmin<<"\n";
+            std::ofstream partReport(partDir/"Detection.txt");
+            if(!partReport) throw std::runtime_error("cannot create partition Detection.txt");
+            partReport<<"Partition: "<<partition.path<<"\nSession directory: "<<partDir<<"\n"
+                      <<"Parent physical disk: "<<physical.path<<"\n"
+                      <<"Model: "<<physical.model<<"\nVendor: "<<physical.vendor
+                      <<"\nSerial: "<<physical.serial<<"\nWWN: "<<physical.wwn
+                      <<"\nTransport: "<<physical.tran<<"\nSize: "<<human_size(partition.size)
+                      <<"\nFilesystem: "<<partition.fstype<<"\nUUID: "<<partition.uuid
+                      <<"\nMountpoints: "<<partition.mounts<<"\nMajor:Minor: "<<partition.majmin<<"\n";
+            std::cout<<"  "<<partDir<<" ("<<partition.path<<")\n";
         }
     }
-    std::cout<<"Images: "<<(session/"Images")<<"\\nLogs: "<<(session/"Logs")
-             <<"\\nReports: "<<(session/"Reports")<<"\\n";
-    std::cout<<"No source data was changed. Existing session files were not overwritten.\\n";
+    mapping.close();
+    std::cout<<"Images: "<<(session/"Images")<<"\nLogs: "<<(session/"Logs")
+             <<"\nReports: "<<(session/"Reports")<<"\n";
+    std::cout<<"Advanced detection saved to Reports/DeviceReport.txt and Logs/Detection.txt.\n";
+    std::cout<<"No source data was changed. Existing session files were not overwritten.\n";
     return 0;
 }
 
@@ -399,6 +521,7 @@ int main(int argc,char** argv) {
         if(cmd=="inventory") return inventory();
         if(cmd=="prepare-session" && argc==4) return prepare_session(argv[2],argv[3]);
         if(cmd=="health" && argc==3) return health(argv[2]);
+        if(cmd=="report" && (argc==3 || argc==4)) return report_device(argv[2],argc==4?std::optional<std::string>(argv[3]):std::nullopt);
         if(cmd=="rescue-image" && argc==4) return rescue(argv[2],argv[3]);
         if(cmd=="inspect-image" && argc==3) return inspect_image(argv[2]);
         if(cmd=="filesystem-info" && (argc==3 || argc==4)) return filesystem_info(argv[2],argc==4?std::optional<std::string>(argv[3]):std::nullopt);
