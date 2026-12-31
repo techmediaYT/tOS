@@ -1,11 +1,11 @@
 [Unit]
 Description=tOS USB electrical telemetry monitor (techPowerDetector)
-Documentation=file:/usr/share/doc/techbrute/TECHPOWERDETECTOR_PROTOCOL.md
+Documentation=file:/usr/local/share/doc/techbrute/TECHPOWERDETECTOR_PROTOCOL.md
 After=local-fs.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/techpowerdetector --config /etc/techpowerdetector.conf
+ExecStart=/usr/local/bin/techpowerdetector --config /etc/techpowerdetector.conf
 Restart=on-failure
 RestartSec=3
 User=root
