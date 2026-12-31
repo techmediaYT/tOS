@@ -4,8 +4,31 @@ This repository contains the tOS project entry point and recovery tooling.
 
 ## Current implementation
 
-- [tOSERK scanner](tools/toserkscan.py) — read-only signed-manifest assessment with healthy, degraded, and critical outcomes. It is a prototype, not yet a complete Live image.
-- [techBrute CLI](tools/techbrute.py) — read-only storage inventory and conservative source/destination physical-device preflight. It does not yet perform imaging, file carving, repair, or recovery writes.
+- [tOSERK scanner prototype](tools/toserkscan.py) — read-only signed-manifest assessment. It remains a prototype and is not yet a production trust system.
+- [techBrute native C++ utility](tools/techbrute/) — storage inventory, SMART diagnostics, and resumable disk imaging through GNU ddrescue. No Python runtime is used by techBrute.
+
+## Build techBrute
+
+Dependencies on Debian/Ubuntu:
+
+```sh
+sudo apt install build-essential cmake util-linux smartmontools gddrescue
+cmake -S tools/techbrute -B build/techbrute -DCMAKE_BUILD_TYPE=Release
+cmake --build build/techbrute --parallel
+sudo cmake --install build/techbrute
+```
+
+Commands:
+
+```sh
+techbrute inventory
+techbrute health /dev/sdX
+sudo techbrute rescue-image /dev/sdX /path/on/a/different-drive/disk.img
+```
+
+Imaging uses a persistent `.map` file and can resume after interruption by rerunning the same command with the same source and image path. The source is never used as an output destination. techBrute refuses to overwrite an existing image or mapfile, checks the destination's physical disk and SMART health, and requires explicit confirmation. GNU ddrescue performs the initial low-stress pass; a retry pass is separately confirmed because it can stress failing media.
+
+**Current scope is deliberately limited:** techBrute does not yet perform filesystem repair, partition-table rewriting, file carving, filesystem reconstruction, or per-file extraction. The raw image preserves the source's sectors for later analysis. Do not treat an image as proof of recovered files.
 
 ## Architecture
 
@@ -13,18 +36,12 @@ This repository contains the tOS project entry point and recovery tooling.
 
 **tOSERK is a recovery-focused configuration of tOS Live, not a separate OS distribution.** It reuses the tOS Live base and tDE desktop with recovery-specific packages, services, policies, and startup assessment.
 
-## Tests
+## CI
 
-Run the standard-library test suite from the repository root:
-
-```sh
-python3 -m unittest discover -s tests -v
-```
-
-GitHub Actions runs the same test suite on pushes and pull requests.
+GitHub Actions builds techBrute with CMake and runs its CLI smoke test. The existing tOSERK scanner tests remain separate.
 
 ## Implementation status
 
-The scanner and storage preflight are early, limited tools. The remaining recovery components are not implemented merely because they are described in the architecture document. No production signing keys, bootable tRE/tOSERK image, encrypted `/base`, tUH service, or end-to-end recovery workflow is delivered yet.
+techBrute now has a native executable and a first resumable imaging workflow, but is not yet the complete ddrescue-plus recovery suite previously specified. No production signing keys, bootable tRE/tOSERK image, encrypted `/base`, tUH service, filesystem reconstruction engine, or end-to-end recovery workflow is delivered yet.
 
 For more information, visit https://t-os.onepage.me.
