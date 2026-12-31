@@ -506,7 +506,7 @@ static int prepare_session(const std::string& sourcePath,const std::string& reco
 
 static void usage() {
     std::cout<<"techBrute — storage diagnostics and data recovery\n\n"
-      <<"Usage:\n  techbrute inventory\n  techbrute health /dev/sdX\n  sudo techbrute prepare-session /dev/sdX /recovery\n"
+      <<"Usage:\n  techbrute inventory\n  techbrute health /dev/sdX\n  techbrute report /dev/sdX [report.txt]\n  sudo techbrute prepare-session /dev/sdX /recovery\n"
       <<"  techbrute rescue-image /dev/sdX /path/on/other-drive/disk.img\n"
       <<"  techbrute filesystem-info /path/disk.img [partition-start-sector]\n"
       <<"  sudo techbrute structure-rescue /path/disk.img /mnt/healthy/recovered [deleted|allocated|all] [partition-start-sector]\n"
