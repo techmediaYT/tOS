@@ -368,7 +368,7 @@ private:
                 QFile events(lastImagePath_ + ".events.log");
                 if (events.open(QIODevice::ReadOnly | QIODevice::Text)) {
                     const QString history = QString::fromUtf8(events.readAll());
-                    append("\\n[USB / electrical monitoring event history]\\n" + history);
+                    append("\n[USB / electrical monitoring event history]\n" + history);
                 }
             }
         });
