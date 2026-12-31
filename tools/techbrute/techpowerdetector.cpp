@@ -27,7 +27,7 @@ static volatile std::sig_atomic_t running = 1;
 static constexpr const char* kSocket = "/run/techbrute/techpowerdetector.sock";
 
 struct PortConfig {
-    std::string port, outMvPath, outMaPath, inMvPath, inMaPath;
+    std::string port, outMvPath, outMaPath, inMvPath, inMaPath, shortCircuitPath;
     double minOutMv=0, maxOutMv=0, maxOutMa=0, minInMv=0, maxInMv=0, maxInMa=0;
 };
 struct Sample { double outMv=0, outMa=0, inMv=0, inMa=0; };
@@ -98,6 +98,11 @@ static bool load_config(const std::string& path,std::vector<PortConfig>& ports,s
 static bool sample(const PortConfig& c,Sample& s,std::string& fault) {
     if(!read_sensor(c.outMvPath,s.outMv) || !read_sensor(c.outMaPath,s.outMa) ||
        !read_sensor(c.inMvPath,s.inMv) || !read_sensor(c.inMaPath,s.inMa)) { fault="SENSOR_FAULT"; return false; }
+    if(!c.shortCircuitPath.empty()) {
+        double asserted=0;
+        if(!read_sensor(c.shortCircuitPath,asserted) || (asserted!=0 && asserted!=1)) { fault="SENSOR_FAULT"; return false; }
+        if(asserted==1) { fault="POWER_SHORT_CIRCUIT"; return false; }
+    }
     if(s.outMv<c.minOutMv) fault="POWER_UNDERVOLTAGE";
     else if(s.outMv>c.maxOutMv) fault="POWER_SURGE";
     else if(s.outMa>c.maxOutMa) fault="POWER_OVERCURRENT";
