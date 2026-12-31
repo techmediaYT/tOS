@@ -24,6 +24,7 @@ jobs:
           grep -q "report /dev/sdX" /tmp/techbrute-help.txt
           grep -q "resume /dev/sdX" /tmp/techbrute-help.txt
           grep -q "status /path/disk.img" /tmp/techbrute-help.txt
+          grep -q "partition-map /path/disk.img" /tmp/techbrute-help.txt
           test -x build/techbrute/techbrute-gui
           tsk_recover -V
           mmls -V
