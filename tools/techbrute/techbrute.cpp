@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cctype>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -327,6 +328,54 @@ static int structure_rescue(const std::string& image,const std::string& destinat
     std::string answer; std::cin>>answer;
     if(answer!="STRUCTURE") { std::cout<<"Cancelled.\n"; return 1; }
     return command(args);
+}
+
+
+static int prepare_session(const std::string& sourcePath,const std::string& recoveryRoot) {
+    if(geteuid()!=0) throw std::runtime_error("session preparation requires root so device identities and destination health can be verified");
+    auto ds=devices();
+    const auto& source=find_device(ds,sourcePath);
+    if(source.type!="disk") throw std::runtime_error("session source must be a whole physical disk such as /dev/sdX");
+    const auto& physical=physical_device(source,ds);
+    fs::path root=recoveryRoot;
+    if(!fs::exists(root) || !fs::is_directory(root))
+        throw std::runtime_error("recovery root must already exist and be mounted (for example /recovery)");
+    auto rootSource=findmnt_source(root);
+    const auto& destination=find_device(ds,rootSource);
+    if(root_disk(destination,ds)==physical.majmin)
+        throw std::runtime_error("REFUSED: /recovery is on the source physical disk");
+    auto health=smart_health(physical_device(destination,ds).path);
+    if(health && !*health)
+        throw std::runtime_error("recovery destination SMART health failed; do not save recovered data there");
+    if(!health) std::cerr<<"WARNING: recovery destination SMART health is unknown.\\n";
+    for(const auto& d:ds) {
+        if((d.type=="disk" || d.type=="part") && root_disk(d,ds)==physical.majmin && !d.mounts.empty())
+            throw std::runtime_error("REFUSED: source disk or a partition is mounted/in use ("+d.path+"). Boot tOS Live/tOSERK and retry.");
+    }
+    std::time_t now=std::time(nullptr); std::tm local{};
+    if(!localtime_r(&now,&local)) throw std::runtime_error("cannot determine local date");
+    char date[16]{}; if(std::strftime(date,sizeof(date),"%Y-%m-%d",&local)==0)
+        throw std::runtime_error("cannot format recovery date");
+    fs::path session=root/"techBrute"/date/"dev"/source.name;
+    std::error_code ec;
+    fs::create_directories(session/"Images",ec); if(ec) throw std::runtime_error("cannot create Images directory: "+ec.message());
+    fs::create_directories(session/"Logs",ec); if(ec) throw std::runtime_error("cannot create Logs directory: "+ec.message());
+    fs::create_directories(session/"Reports",ec); if(ec) throw std::runtime_error("cannot create Reports directory: "+ec.message());
+    std::cout<<"Recovery session prepared: "<<session<<"\\n";
+    for(const auto& partition:ds) {
+        if(partition.type=="part" && root_disk(partition,ds)==physical.majmin) {
+            fs::path partDir=session/partition.name;
+            fs::create_directories(partDir/"Structure",ec);
+            if(ec) throw std::runtime_error("cannot create "+partDir.string()+": "+ec.message());
+            fs::create_directories(partDir/"Deep",ec);
+            if(ec) throw std::runtime_error("cannot create "+partDir.string()+": "+ec.message());
+            std::cout<<"  "<<(partDir/"")<<"\\n";
+        }
+    }
+    std::cout<<"Images: "<<(session/"Images")<<"\\nLogs: "<<(session/"Logs")
+             <<"\\nReports: "<<(session/"Reports")<<"\\n";
+    std::cout<<"No source data was changed. Existing session files were not overwritten.\\n";
+    return 0;
 }
 
 static void usage() {
