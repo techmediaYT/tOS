@@ -160,6 +160,18 @@ static const Device& physical_device(const Device& d,const std::vector<Device>& 
 static std::string root_disk(const Device& d,const std::vector<Device>& ds) {
     return physical_device(d,ds).majmin;
 }
+static int command_to_file(const std::vector<std::string>& args,const fs::path& logPath) {
+    pid_t pid=fork(); if(pid<0) return 127;
+    if(pid==0) {
+        int fd=open(logPath.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0600);
+        if(fd<0) _exit(126);
+        dup2(fd,STDOUT_FILENO); dup2(fd,STDERR_FILENO); close(fd);
+        std::vector<char*> av; for(const auto& a:args) av.push_back(const_cast<char*>(a.c_str()));
+        av.push_back(nullptr); execvp(av[0],av.data()); _exit(127);
+    }
+    int st=0; while(waitpid(pid,&st,0)<0 && errno==EINTR) {}
+    return WIFEXITED(st)?WEXITSTATUS(st):128;
+}
 static int command(const std::vector<std::string>& args) {
     pid_t pid=fork(); if(pid<0) return 127;
     if(pid==0) { std::vector<char*> av; for(const auto& a:args) av.push_back(const_cast<char*>(a.c_str())); av.push_back(nullptr); execvp(av[0],av.data()); _exit(127); }
@@ -629,7 +641,7 @@ static int inspect_image(const std::string& image) {
     std::cout<<"This command did not modify the image.\\n";
     return 0;
 }
-static int deep_rescue(const std::string& image,const std::string& destination) {
+static int deep_rescue(const std::string& image,const std::string& destination,bool confirmed=false,const std::optional<std::string>& logPath=std::nullopt) {
     if(geteuid()!=0) throw std::runtime_error("deep-rescue requires root for device and mount verification");
     if(!exists_cmd("photorec")) throw std::runtime_error("PhotoRec is required (package: testdisk)");
     struct stat is{}, ds{};
@@ -644,10 +656,14 @@ static int deep_rescue(const std::string& image,const std::string& destination) 
     auto inventory=devices();
     verify_destination_not_original_source(image,dest,inventory);
     std::cout<<"PhotoRec will scan the image read-only and write carved files into: "<<dest<<"\n";
-    std::cout<<"Carved files may have generic names and may lack original paths or metadata.\\n";
-    std::cout<<"Type CARVE to start: "; std::string answer; std::cin>>answer;
-    if(answer!="CARVE") { std::cout<<"Cancelled.\\n"; return 1; }
-    return command({"photorec","/log","/d",dest.string(),image});
+    std::cout<<"Carved files may have generic names and may lack original paths or metadata.\n";
+    if(!confirmed) {
+        std::cout<<"Type CARVE to start: "; std::string answer; std::cin>>answer;
+        if(answer!="CARVE") { std::cout<<"Cancelled.\n"; return 1; }
+    }
+    const auto log=logPath ? *logPath : (dest/"PhotoRec.log").string();
+    return command_to_file({"photorec","/logname",log,"/d",dest.string(),"/cmd",image,"options,fileopt,everything,enable,search"},
+                           logPath ? fs::path(log+".stdout") : dest/"PhotoRec.stdout.log");
 }
 
 
@@ -671,7 +687,8 @@ static int filesystem_info(const std::string& image,const std::optional<std::str
     return 0;
 }
 static int structure_rescue(const std::string& image,const std::string& destination,
-                            const std::string& mode,const std::optional<std::string>& offset) {
+                            const std::string& mode,const std::optional<std::string>& offset,
+                            bool confirmed=false,const std::optional<std::string>& logPath=std::nullopt) {
     if(geteuid()!=0) throw std::runtime_error("structure-rescue requires root for device and mount verification");
     if(!exists_cmd("tsk_recover")) throw std::runtime_error("The Sleuth Kit is required (package: sleuthkit)");
     struct stat is{}, ds{};
@@ -696,11 +713,13 @@ static int structure_rescue(const std::string& image,const std::string& destinat
     args.push_back(image); args.push_back(dest.string());
     std::cout<<"Structure-aware recovery using The Sleuth Kit.\n"
              <<"Mode: "<<mode<<"\nDestination: "<<dest<<"\n"
-             <<"The image is read-only; recovered directory paths and names are preserved when filesystem metadata permits.\n"
-             <<"Type STRUCTURE to begin: ";
-    std::string answer; std::cin>>answer;
-    if(answer!="STRUCTURE") { std::cout<<"Cancelled.\n"; return 1; }
-    return command(args);
+             <<"The image is read-only; recovered directory paths and names are preserved when filesystem metadata permits.\n";
+    if(!confirmed) {
+        std::cout<<"Type STRUCTURE to begin: ";
+        std::string answer; std::cin>>answer;
+        if(answer!="STRUCTURE") { std::cout<<"Cancelled.\n"; return 1; }
+    }
+    return logPath ? command_to_file(args,*logPath) : command(args);
 }
 
 
