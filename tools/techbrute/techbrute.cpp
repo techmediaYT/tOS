@@ -259,7 +259,10 @@ static int open_power_event_socket() {
         unlink(path.c_str());
     }
     if(bind(fd,reinterpret_cast<sockaddr*>(&address),sizeof(address))!=0) { close(fd); return -1; }
-    chmod(path.c_str(),0660);
+    struct group* portGroup=getgrnam("techport");
+    if(!portGroup || chown(path.c_str(),0,portGroup->gr_gid)!=0 || chmod(path.c_str(),0660)!=0) {
+        const int saved=errno; close(fd); unlink(path.c_str()); errno=saved; return -1;
+    }
     return fd;
 }
 static std::string broker_request_response(const std::string& port,const std::string& operation) {
@@ -316,7 +319,7 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
         if(brokerStatus.rfind("STATUS SAFE",0)!=0) {
             logMonitorEvent("STARTUP_ABORT techPortBroker did not independently authorize safe port state: "+(brokerStatus.empty()?std::string("unavailable"):brokerStatus));
             close(powerFd); unlink("/run/techbrute/techpowerdetector.sock");
-            std::cerr<<"CRITICAL: techPortBroker did not independently verify a safe hardware state ("<<(brokerStatus.empty()?"broker unavailable":brokerStatus)<<"). Physical imaging is blocked.\\n";
+            std::cerr<<"CRITICAL: techPortBroker did not independently verify a safe hardware state ("<<(brokerStatus.empty()?"broker unavailable":brokerStatus)<<"). Physical imaging is blocked.\n";
             return 125;
         }
         lastPowerHeartbeat=std::chrono::steady_clock::now();
