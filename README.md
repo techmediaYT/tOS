@@ -45,7 +45,7 @@ sudo techbrute deep-rescue /path/disk.img /mnt/healthy-empty-drive/carved
 
 ### Safety boundaries
 
-The source disk is never a recovery destination. Image output and recovered files must be on a different physical disk from the source image/device. Recovery destinations must be empty and existing output files are not overwritten. The utility checks destination SMART health where available and refuses a destination that reports a failing SMART status. Unknown SMART health is warned about, not treated as healthy. Recovery actions require explicit typed confirmation.
+The source disk is never a recovery destination. The raw image and recovered files may share the recovery disk; both must remain on a different physical disk from the original source device. The image's `.techbrute-source` identity record is required to verify that boundary during extraction. Recovery destinations must be empty and existing output files are not overwritten. The utility checks destination SMART health where available and refuses a destination that reports a failing SMART status. Unknown SMART health is warned about, not treated as healthy. Recovery actions require explicit typed confirmation.
 
 Do not run filesystem repair tools against the original failing device. This tool does not rewrite partition tables or repair filesystems. Preserve the raw image and ddrescue mapfile before attempting additional recovery passes. A successful extraction command does not guarantee every recovered file is complete or usable.
 
