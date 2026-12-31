@@ -414,7 +414,7 @@ private slots:
     void checkDeviceState() {
         const QString dev = selectedDevice();
         if (dev.isEmpty()) { QMessageBox::warning(this,"Select a device","Select a physical disk first."); return; }
-        append("Checking real Linux block-device responsiveness and USB identity for " + dev + "…\\n");
+        append("Checking real Linux block-device responsiveness and USB identity for " + dev + "…\n");
         runCommand({"device-state",dev}, "device-state");
     }
     void runDiagnostics() {
