@@ -13,6 +13,8 @@
 #include <unistd.h>
 #include <pwd.h>
 #include <grp.h>
+#include <fcntl.h>
+#include <fstream>
 
 static constexpr const char* kSocket="/run/techbrute/techportbroker.sock";
 static volatile sig_atomic_t running=1;
@@ -26,6 +28,25 @@ static bool valid_port(const std::string& p){
 static uid_t detector_uid(){
     passwd* p=getpwnam("techpowerdetector");
     return p?p->pw_uid:static_cast<uid_t>(-1);
+}
+static bool save_faults(const std::map<std::string,std::string>& faults) {
+    const char* path="/var/lib/techportbroker/faults.db";
+    int fd=open(path,O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC|O_NOFOLLOW,0600);
+    if(fd<0) return false;
+    bool ok=true;
+    for(const auto& item:faults) {
+        const std::string line=item.first+" "+item.second+"\\n";
+        size_t off=0;
+        while(off<line.size()) { ssize_t n=write(fd,line.data()+off,line.size()-off); if(n<0&&errno==EINTR)continue; if(n<=0){ok=false;break;} off+=static_cast<size_t>(n); }
+        if(!ok) break;
+    }
+    if(fsync(fd)!=0) ok=false;
+    close(fd); return ok;
+}
+static void load_faults(std::map<std::string,std::string>& faults) {
+    std::ifstream in("/var/lib/techportbroker/faults.db");
+    std::string port,event;
+    while(in>>port>>event) if(valid_port(port)) faults[port]=event;
 }
 static std::string process_request(const std::string& msg,uid_t uid,
                                    std::map<std::string,std::string>& faults){
@@ -50,7 +71,7 @@ static std::string process_request(const std::string& msg,uid_t uid,
     if(uid!=0) return "DENIED only privileged techBrute may request port operations";
     if(value=="STATUS"){
         auto it=faults.find(port);
-        return it==faults.end()?"STATUS UNKNOWN_NO_VERIFIED_TELEMETRY":"STATUS FAULT_LATCHED "+it->second;
+        return it==faults.end()?"STATUS CONTROL_BACKEND_UNAVAILABLE":"STATUS FAULT_LATCHED "+it->second;
     }
     static const char* operations[]={"DISABLE_PORT","ENABLE_PORT","RESET_PORT","REENUMERATE"};
     bool known=false; for(const char* x:operations) if(value==x) known=true;
@@ -71,6 +92,10 @@ int main(int argc,char** argv){
     }
     if(geteuid()!=0){std::cerr<<"techportbroker must run as root\n";return 1;}
     if(mkdir("/run/techbrute",0755)!=0&&errno!=EEXIST){perror("mkdir");return 1;}
+    if(mkdir("/var/lib/techportbroker",0700)!=0&&errno!=EEXIST){perror("state mkdir");return 1;}
+    struct stat state{}; if(lstat("/var/lib/techportbroker",&state)!=0||!S_ISDIR(state.st_mode)||S_ISLNK(state.st_mode)||state.st_uid!=0){
+        std::cerr<<"unsafe broker state directory\\n";return 1;
+    }
     struct stat ds{}; if(lstat("/run/techbrute",&ds)!=0||!S_ISDIR(ds.st_mode)||S_ISLNK(ds.st_mode)){
         std::cerr<<"unsafe /run/techbrute runtime directory\n";return 1;
     }
