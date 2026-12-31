@@ -53,7 +53,7 @@ signals = [
     ("SIGABRT", signal.SIGABRT),
 ]
 for name, sig in signals:
-    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    child = subprocess.Popen(["/bin/sleep", "60"])
     time.sleep(0.05)
     child.send_signal(sig)
     rc = child.wait(timeout=3)
