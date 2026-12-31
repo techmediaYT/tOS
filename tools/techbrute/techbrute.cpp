@@ -159,6 +159,40 @@ static std::string findmnt_source(const fs::path& path) {
     if(st || lines.empty()) throw std::runtime_error("cannot identify destination filesystem with findmnt");
     return trim(lines.front());
 }
+static void verify_destination_not_original_source(const std::string& image,const fs::path& destination,
+                                                 const std::vector<Device>& inventory) {
+    fs::path identity=image;
+    identity += ".techbrute-source";
+    if(!fs::is_regular_file(identity))
+        throw std::runtime_error("REFUSED: image has no techBrute source-identity record; cannot prove the recovery destination is separate from the original source disk");
+    std::map<std::string,std::string> saved;
+    std::ifstream meta(identity);
+    std::string line;
+    while(std::getline(meta,line)) {
+        const auto pos=line.find('=');
+        if(pos!=std::string::npos) saved[line.substr(0,pos)]=line.substr(pos+1);
+    }
+    const auto destinationPath=findmnt_source(destination);
+    const auto& destinationDevice=find_device(inventory,destinationPath);
+    const auto& physical=physical_device(destinationDevice,inventory);
+    bool same=false;
+    if(saved.count("serial") && !saved["serial"].empty())
+        same=physical.serial==saved["serial"];
+    else if(saved.count("wwn") && !saved["wwn"].empty())
+        same=physical.wwn==saved["wwn"];
+    else if(saved.count("model") && saved.count("vendor") && saved.count("size"))
+        same=physical.model==saved["model"] && physical.vendor==saved["vendor"] && physical.size==saved["size"];
+    else
+        throw std::runtime_error("REFUSED: source identity record lacks a stable device identity; destination safety cannot be established");
+    if(same)
+        throw std::runtime_error("REFUSED: recovery destination resolves to the original source device");
+    auto health=smart_health(physical.path);
+    if(health && !*health)
+        throw std::runtime_error("destination SMART health check failed; recovery refused");
+    if(!health)
+        std::cerr<<"WARNING: destination SMART health is unknown.\\n";
+}
+
 static int rescue(const std::string& sourcePath,const std::string& imagePath,bool resumeExisting=false) {
     if(geteuid()!=0) throw std::runtime_error("imaging requires root; run from trusted tOS Live/tOSERK");
     if(!exists_cmd("ddrescue")) throw std::runtime_error("GNU ddrescue is required (package: gddrescue)");
@@ -343,8 +377,6 @@ static int deep_rescue(const std::string& image,const std::string& destination) 
     if(!fs::exists(dest) || !fs::is_directory(dest))
         throw std::runtime_error("recovery destination must be an existing directory");
     if(stat(dest.c_str(),&ds)!=0) throw std::runtime_error("cannot inspect recovery destination");
-    if(is.st_dev==ds.st_dev)
-        throw std::runtime_error("REFUSED: recovery destination must be on a different filesystem from the source image");
     if(fs::directory_iterator(dest)!=fs::directory_iterator())
         throw std::runtime_error("REFUSED: recovery destination must be empty; existing files will not be overwritten");
     auto inventory=devices();
@@ -398,8 +430,6 @@ static int structure_rescue(const std::string& image,const std::string& destinat
     if(!fs::exists(dest) || !fs::is_directory(dest))
         throw std::runtime_error("recovery destination must be an existing directory");
     if(stat(dest.c_str(),&ds)!=0) throw std::runtime_error("cannot inspect recovery destination");
-    if(is.st_dev==ds.st_dev)
-        throw std::runtime_error("REFUSED: recovery destination must be on a different filesystem from the source image");
     if(fs::directory_iterator(dest)!=fs::directory_iterator())
         throw std::runtime_error("REFUSED: recovery destination must be empty; existing files will not be overwritten");
     if(mode!="deleted" && mode!="allocated" && mode!="all")
