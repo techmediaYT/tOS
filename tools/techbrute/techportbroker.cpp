@@ -36,7 +36,7 @@ static bool save_faults(const std::map<std::string,std::string>& faults) {
     (void)fchmod(fd,0600);
     bool ok=true;
     for(const auto& item:faults) {
-        const std::string line=item.first+" "+item.second+"\\n";
+        const std::string line=item.first+" "+item.second+"\n";
         size_t off=0;
         while(off<line.size()) { ssize_t n=write(fd,line.data()+off,line.size()-off); if(n<0&&errno==EINTR)continue; if(n<=0){ok=false;break;} off+=static_cast<size_t>(n); }
         if(!ok) break;
@@ -95,7 +95,7 @@ int main(int argc,char** argv){
     if(mkdir("/run/techbrute",0755)!=0&&errno!=EEXIST){perror("mkdir");return 1;}
     if(mkdir("/var/lib/techportbroker",0700)!=0&&errno!=EEXIST){perror("state mkdir");return 1;}
     struct stat state{}; if(lstat("/var/lib/techportbroker",&state)!=0||!S_ISDIR(state.st_mode)||S_ISLNK(state.st_mode)||state.st_uid!=0){
-        std::cerr<<"unsafe broker state directory\\n";return 1;
+        std::cerr<<"unsafe broker state directory\n";return 1;
     }
     struct stat ds{}; if(lstat("/run/techbrute",&ds)!=0||!S_ISDIR(ds.st_mode)||S_ISLNK(ds.st_mode)){
         std::cerr<<"unsafe /run/techbrute runtime directory\n";return 1;
