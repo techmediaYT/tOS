@@ -21,7 +21,7 @@ jobs:
           sudo apt-get install -y \
             cmake g++ qt6-base-dev qt6-wayland-dev qt6-wayland-private-dev \
             qt6-base-private-dev sleuthkit gddrescue testdisk smartmontools \
-            util-linux dmsetup libwayland-bin e2fsprogs udev
+            util-linux dmsetup libwayland-bin e2fsprogs udev python3
 
       - name: Configure techBrute
         run: cmake -S tools/techbrute -B build/techbrute -DCMAKE_BUILD_TYPE=Release
