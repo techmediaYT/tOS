@@ -215,7 +215,7 @@ static void append_monitor_event(const std::string& imagePath,const std::string&
     std::tm utc{};
     char stamp[32]{};
     if(gmtime_r(&now,&utc)) std::strftime(stamp,sizeof(stamp),"%Y-%m-%dT%H:%M:%SZ",&utc);
-    const std::string line=std::string(stamp)+" "+message+"\\n";
+    const std::string line=std::string(stamp)+" "+message+"\n";
     (void)write(fd,line.data(),line.size());
     (void)fsync(fd);
     close(fd);
@@ -315,6 +315,7 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
     const int kmsgFd=open("/dev/kmsg",O_RDONLY|O_NONBLOCK|O_CLOEXEC);
     if(kmsgFd>=0) (void)lseek(kmsgFd,0,SEEK_END);
     auto stopForDeviceFailure=[&](const std::string& reason) {
+        logMonitorEvent("STOP "+reason);
         std::cerr<<"CRITICAL: "<<reason<<" Stopping ddrescue and preserving the image, mapfile and identity record.\n";
         if(kmsgFd>=0) close(kmsgFd);
         if(powerFd>=0) { close(powerFd); unlink("/run/techbrute/techpowerdetector.sock"); }
