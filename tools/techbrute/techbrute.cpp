@@ -17,6 +17,7 @@
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <grp.h>
 #include <regex>
 #include <sstream>
 #include <stdexcept>
@@ -261,6 +262,18 @@ static int open_power_event_socket() {
     chmod(path.c_str(),0660);
     return fd;
 }
+static std::string broker_request_response(const std::string& port,const std::string& operation) {
+    int fd=socket(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0);
+    if(fd<0) return {};
+    sockaddr_un addr{};addr.sun_family=AF_UNIX;
+    const char* path="/run/techbrute/techportbroker.sock";
+    std::strncpy(addr.sun_path,path,sizeof(addr.sun_path)-1);
+    if(connect(fd,reinterpret_cast<sockaddr*>(&addr),sizeof(addr))!=0) { close(fd); return {}; }
+    const std::string request="REQUEST "+port+" "+operation;
+    if(send(fd,request.data(),request.size(),MSG_NOSIGNAL)!=static_cast<ssize_t>(request.size())) { close(fd); return {}; }
+    char response[1024]{};const ssize_t n=recv(fd,response,sizeof(response)-1,0);close(fd);
+    return n>0?std::string(response,static_cast<size_t>(n)):std::string{};
+}
 static int command_monitored(const std::vector<std::string>& args,const std::string& sourcePath,const std::string& expectedUsbId,const std::string& usbPortPath,bool testVirtualSource) {
     const std::string usbPortToken=fs::path(usbPortPath).filename().string();
     const std::string imagePath=args.size()>=5 ? args[4] : std::string{};
@@ -299,6 +312,13 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
             }
         }
         if(!ready) { logMonitorEvent("STARTUP_ABORT techPowerDetector MONITOR_READY timeout port="+usbPortToken); close(powerFd); unlink("/run/techbrute/techpowerdetector.sock"); std::cerr<<"CRITICAL: techPowerDetector did not report MONITOR_READY for USB port "<<usbPortToken<<". Imaging was not started.\n"; return 125; }
+        const std::string brokerStatus=broker_request_response(usbPortToken,"STATUS");
+        if(brokerStatus.rfind("STATUS SAFE",0)!=0) {
+            logMonitorEvent("STARTUP_ABORT techPortBroker did not independently authorize safe port state: "+(brokerStatus.empty()?std::string("unavailable"):brokerStatus));
+            close(powerFd); unlink("/run/techbrute/techpowerdetector.sock");
+            std::cerr<<"CRITICAL: techPortBroker did not independently verify a safe hardware state ("<<(brokerStatus.empty()?"broker unavailable":brokerStatus)<<"). Physical imaging is blocked.\\n";
+            return 125;
+        }
         lastPowerHeartbeat=std::chrono::steady_clock::now();
     }
     pid_t pid=fork();
