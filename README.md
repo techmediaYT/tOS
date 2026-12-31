@@ -30,6 +30,7 @@ Commands:
 ```sh
 techbrute inventory
 techbrute health /dev/sdX
+techbrute device-state /dev/sdX [expected-VID:PID]
 sudo techbrute rescue-image /dev/sdX /path/on/a/different-drive/disk.img
 techbrute inspect-image /path/disk.img
 sudo techbrute filesystem-info /path/disk.img
@@ -37,6 +38,12 @@ sudo techbrute filesystem-info /path/disk.img PARTITION_START_SECTOR
 sudo techbrute structure-rescue /path/disk.img /mnt/healthy-empty-drive/recovered deleted PARTITION_START_SECTOR
 sudo techbrute deep-rescue /path/disk.img /mnt/healthy-empty-drive/carved
 ```
+
+### Live device-failure monitoring
+
+The real Linux CLI reads USB VID:PID from the device sysfs ancestry and records it alongside serial, WWN, model, vendor, capacity, and kernel identity in the image source record. A resume is refused if a previously recorded USB VID:PID changes or can no longer be verified. `device-state` performs a bounded, read-only capacity request and reports a missing block node, a still-enumerated USB device without storage, a non-responsive block device, or a responding device. During active ddrescue imaging, techBrute watches for block-node disappearance and periodically performs a bounded read-only block-capacity request; on failure it terminates the ddrescue process group and retains the image, mapfile, and identity record. These checks use the real host sysfs/block interfaces; test-only virtual-device identity injection is confined to CI.
+
+This does not prove a physical electrical fault or guarantee detection of every controller failure. `DEVICE MAY HAVE FAILED` is an operational warning, not a hardware diagnosis. No automatic USB port power-cycling or reset is attempted, especially where overcurrent may be present.
 
 ### Recovery layers
 
@@ -63,6 +70,6 @@ GitHub Actions builds the techBrute CLI and Qt 6 GUI with CMake, checks the CLI 
 
 ## Implementation status
 
-techBrute now has a native recovery pipeline covering raw acquisition, filesystem metadata inspection, structure-aware extraction, and signature carving. The graphical workspace applies 70% window opacity and rounded corners. On Wayland builds with Qt Wayland client/private development files, it requests compositor-owned techBlur for the rounded window surface; if the compositor does not advertise techBlur, no fake blur is substituted. The workspace currently covers device inventory, diagnostics, and the initial disk-imaging workflow; advanced recovery browsing, live USB event monitoring, and the independent tRE recovery compositor remain future implementation work. It is not a full forensic suite: no custom filesystem reconstruction engine, guaranteed recovery of overwritten data, filesystem repair, partition-table rewriting, hardware-level firmware recovery, or end-to-end bootable tRE/tOSERK image is delivered. Production signing keys, encrypted /base, and the tUH service are separate tOS architecture work.
+techBrute now has a native recovery pipeline covering raw acquisition, filesystem metadata inspection, structure-aware extraction, and signature carving. The graphical workspace applies 70% window opacity and rounded corners. On Wayland builds with Qt Wayland client/private development files, it requests compositor-owned techBlur for the rounded window surface; if the compositor does not advertise techBlur, no fake blur is substituted. The workspace currently covers device inventory, diagnostics, and the initial disk-imaging workflow; advanced recovery browsing, full GUI event monitoring, and the independent tRE recovery compositor remain future implementation work. It is not a full forensic suite: no custom filesystem reconstruction engine, guaranteed recovery of overwritten data, filesystem repair, partition-table rewriting, hardware-level firmware recovery, or end-to-end bootable tRE/tOSERK image is delivered. Production signing keys, encrypted /base, and the tUH service are separate tOS architecture work.
 
 For more information, visit https://t-os.onepage.me.
