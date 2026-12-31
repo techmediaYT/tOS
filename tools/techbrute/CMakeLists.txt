@@ -9,6 +9,16 @@ add_executable(techbrute techbrute.cpp)
 target_compile_options(techbrute PRIVATE -Wall -Wextra -Wpedantic)
 install(TARGETS techbrute RUNTIME DESTINATION bin)
 
+# Electrical telemetry daemon. Hardware sensor paths and safety thresholds
+# are supplied by the administrator; no unsupported sensor is fabricated.
+add_executable(techpowerdetector techpowerdetector.cpp)
+target_compile_options(techpowerdetector PRIVATE -Wall -Wextra -Wpedantic)
+install(TARGETS techpowerdetector RUNTIME DESTINATION bin)
+install(FILES techpowerdetector.conf.example
+    DESTINATION etc RENAME techpowerdetector.conf.example)
+install(FILES techpowerdetector.service
+    DESTINATION lib/systemd/system)
+
 # The graphical workspace is built when Qt 6 Widgets development files are
 # available. The CLI remains independently buildable on minimal recovery media.
 find_package(Qt6 COMPONENTS Widgets QUIET)
