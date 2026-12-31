@@ -14,6 +14,7 @@
 #include <iostream>
 #include <map>
 #include <optional>
+#include <poll.h>
 #include <regex>
 #include <sstream>
 #include <stdexcept>
@@ -164,7 +165,30 @@ static int command(const std::vector<std::string>& args) {
     if(pid==0) { std::vector<char*> av; for(const auto& a:args) av.push_back(const_cast<char*>(a.c_str())); av.push_back(nullptr); execvp(av[0],av.data()); _exit(127); }
     int st=0; waitpid(pid,&st,0); return WIFEXITED(st)?WEXITSTATUS(st):128;
 }
-static int command_monitored(const std::vector<std::string>& args,const std::string& sourcePath,const std::string& expectedUsbId,bool testVirtualSource) {
+static std::string classify_kernel_failure(std::string message) {
+    std::transform(message.begin(),message.end(),message.begin(),[](unsigned char c){return (char)std::tolower(c);});
+    if(message.find("over-current")!=std::string::npos || message.find("overcurrent")!=std::string::npos)
+        return "USB OVERCURRENT — host kernel reported an over-current condition. I/O stopped; do not reset or power-cycle the port. Inspect the hardware before reconnecting.";
+    if(message.find("xhci")!=std::string::npos && (message.find("died")!=std::string::npos || message.find("halt")!=std::string::npos || message.find("controller")!=std::string::npos))
+        return "USB CONTROLLER FAILURE — host controller reported a fatal/reset condition. I/O stopped; preserve the session.";
+    if(message.find("port")!=std::string::npos && (message.find("disabled")!=std::string::npos || message.find("power")!=std::string::npos))
+        return "USB PORT POWER/PORT FAILURE — kernel reports a disabled or unpowered port. I/O stopped; do not force repeated resets.";
+    if(message.find("unable to enumerate")!=std::string::npos || message.find("device descriptor")!=std::string::npos || (message.find("reset")!=std::string::npos && message.find("failed")!=std::string::npos))
+        return "USB ENUMERATION/RESET FAILURE — controller could not reset or enumerate the device. I/O stopped; preserve the recovery session.";
+    if((message.find("usb")!=std::string::npos || message.find("uas")!=std::string::npos || message.find("usb-storage")!=std::string::npos) &&
+       (message.find("i/o error")!=std::string::npos || message.find("timed out")!=std::string::npos || message.find("timeout")!=std::string::npos || message.find("error -")!=std::string::npos || message.find("abort")!=std::string::npos))
+        return "USB TRANSPORT/COMMUNICATION FAILURE — kernel reports USB/UAS errors or timeouts. I/O stopped; preserve the mapfile and avoid repeated retries.";
+    return {};
+}
+static fs::path usb_sysfs_device_path(const Device& device) {
+    std::error_code ec;
+    fs::path node=fs::canonical(fs::path("/sys/class/block")/device.name/"device",ec);
+    if(ec) return {};
+    for(fs::path current=node; !current.empty() && current!=current.root_path(); current=current.parent_path())
+        if(!read_sysfs_value(current/"idVendor").empty() && !read_sysfs_value(current/"idProduct").empty()) return current;
+    return {};
+}
+static int command_monitored(const std::vector<std::string>& args,const std::string& sourcePath,const std::string& expectedUsbId,const std::string& usbPortPath,bool testVirtualSource) {
     pid_t pid=fork();
     if(pid<0) return 127;
     if(pid==0) {
@@ -177,8 +201,12 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
     }
     setpgid(pid,pid);
     int status=0;
+    const int kmsgFd=open("/dev/kmsg",O_RDONLY|O_NONBLOCK|O_CLOEXEC);
+    if(kmsgFd<0 && !testVirtualSource) std::cerr<<"WARNING: kernel event monitor unavailable; /dev/kmsg could not be opened. USB overcurrent/controller events may not be observed.\\n";
+    bool testEventConsumed=false;
     auto stopForDeviceFailure=[&](const std::string& reason) {
         std::cerr<<"CRITICAL: "<<reason<<" Stopping ddrescue and preserving the image, mapfile and identity record.\\n";
+        if(kmsgFd>=0) close(kmsgFd);
         kill(-pid,SIGTERM);
         for(int i=0;i<20;++i) {
             if(waitpid(pid,&status,WNOHANG)==pid) return 125;
@@ -194,8 +222,34 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
     auto nextIdentityProbe=nextBlockProbe;
     for(;;) {
         pid_t done=waitpid(pid,&status,WNOHANG);
-        if(done==pid) return WIFEXITED(status)?WEXITSTATUS(status):128;
-        if(done<0 && errno!=EINTR) return 128;
+        if(done==pid) { if(kmsgFd>=0) close(kmsgFd); return WIFEXITED(status)?WEXITSTATUS(status):128; }
+        if(done<0 && errno!=EINTR) { if(kmsgFd>=0) close(kmsgFd); return 128; }
+        if(testVirtualSource && !testEventConsumed) {
+            const char* event=getenv("TECHBRUTE_TEST_KERNEL_EVENT");
+            if(event) {
+                testEventConsumed=true;
+                const auto failure=classify_kernel_failure(event);
+                if(!failure.empty()) return stopForDeviceFailure(failure);
+            }
+        }
+        if(kmsgFd>=0) {
+            pollfd pfd{kmsgFd,POLLIN,0};
+            if(poll(&pfd,1,0)>0 && (pfd.revents&POLLIN)) {
+                char buffer[8192];
+                for(;;) {
+                    const ssize_t count=read(kmsgFd,buffer,sizeof(buffer)-1);
+                    if(count<=0) break;
+                    buffer[count]='\0';
+                    std::string event(buffer);
+                    const bool controllerWide=event.find("xhci")!=std::string::npos;
+                    const bool sourceRelated=(!usbPortPath.empty() && event.find(usbPortPath)!=std::string::npos);
+                    if(controllerWide || sourceRelated) {
+                        const auto failure=classify_kernel_failure(event);
+                        if(!failure.empty()) return stopForDeviceFailure(failure);
+                    }
+                }
+            }
+        }
         struct stat sourceStat{};
         if(stat(sourcePath.c_str(),&sourceStat)!=0 || !S_ISBLK(sourceStat.st_mode))
             return stopForDeviceFailure("DEVICE DISCONNECTED — the storage block node disappeared during imaging.");
@@ -477,7 +531,8 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
         }
     const Device& monitoredPhysical=testVirtualSource ? src : physical_device(src,ds);
     const std::string monitoredUsbId=usb_hardware_identity(monitoredPhysical,testVirtualSource).value();
-    int rc=command_monitored({"ddrescue","--force","--no-scrape",src.path,out.string(),map.string()},src.path,monitoredUsbId,testVirtualSource);
+    const std::string usbPortPath=usb_sysfs_device_path(monitoredPhysical).string();
+    int rc=command_monitored({"ddrescue","--force","--no-scrape",src.path,out.string(),map.string()},src.path,monitoredUsbId,usbPortPath,testVirtualSource);
     if(rc!=0) { std::cerr<<"Initial pass stopped with status "<<rc<<". Re-run the same command to resume from the mapfile.\n"; return rc; }
     std::cout<<"Initial pass complete. The mapfile is retained for resumable follow-up.\n";
     auto after=testVirtualSource ? std::optional<bool>{} : smart_health(physical_device(src,ds).path);
@@ -486,7 +541,7 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
     if(answer=="RETRY") {
         auto beforeRetry=testVirtualSource ? std::optional<bool>{} : smart_health(physical_device(src,ds).path);
         if(beforeRetry && !*beforeRetry) { std::cerr<<"Retry cancelled: source SMART health is failing. Preserve the current image and mapfile.\n"; return 3; }
-        int rr=command_monitored({"ddrescue","-d","--force","--retry-passes=3",src.path,out.string(),map.string()},src.path,monitoredUsbId,testVirtualSource);
+        int rr=command_monitored({"ddrescue","-d","--force","--retry-passes=3",src.path,out.string(),map.string()},src.path,monitoredUsbId,usbPortPath,testVirtualSource);
         if(rr!=0) { std::cerr<<"Retry phase stopped with status "<<rr<<"; rerun to resume.\n"; return rr; }
     } else std::cout<<"Retry phase skipped. You can resume later with the same source, image, and mapfile.\n";
     return 0;
