@@ -63,7 +63,10 @@ static std::string process_request(const std::string& msg,uid_t uid,
         if(!known) return "DENIED unknown telemetry event";
         if(value=="POWER_OVERCURRENT"||value=="POWER_SHORT_CIRCUIT"||value=="POWER_UNDERVOLTAGE"||
            value=="POWER_BROWNOUT"||value=="POWER_SURGE"||value=="POWER_LIMIT_EXCEEDED"||
-           value=="SENSOR_FAULT"||value=="TELEMETRY_LOST") faults[port]=value;
+           value=="SENSOR_FAULT"||value=="TELEMETRY_LOST") {
+            faults[port]=value;
+            if(!save_faults(faults)) return "ERROR could not persist safety fault; control remains denied";
+        }
         // A healthy event never clears a latched fault. Physical inspection and
         // an explicit broker-admin reset are future, separately authenticated work.
         return faults.count(port)?"ACK FAULT_LATCHED "+faults[port]:"ACK TELEMETRY_RECORDED";
@@ -108,7 +111,7 @@ int main(int argc,char** argv){
     chmod(kSocket,0666);
     if(listen(server,8)!=0){perror("listen");unlink(kSocket);close(server);return 1;}
     std::signal(SIGINT,stop_signal);std::signal(SIGTERM,stop_signal);
-    std::map<std::string,std::string> faults;
+    std::map<std::string,std::string> faults; load_faults(faults);
     std::cerr<<"techPortBroker: listening; physical port control remains disabled without a validated backend\n";
     while(running){
         int client=accept4(server,nullptr,nullptr,SOCK_CLOEXEC);
