@@ -89,6 +89,10 @@ The broker authenticates local peer credentials, accepts telemetry only from the
 **Current limitation:** no board-specific validated USB power-control backend is installed. Therefore the broker denies all physical port operations and reports `CONTROL_BACKEND_UNAVAILABLE`; physical imaging is blocked rather than relying solely on tPD's potentially compromised safety claim. The broker must own any future privileged hardware adapter. Never test a short circuit by physically shorting a port.
 
 See [TECHPOWERDETECTOR_PROTOCOL.md](techbrute/TECHPOWERDETECTOR_PROTOCOL.md) for the protocol, units, thresholds and limitations.
+### Universal hardware discovery
+
+The `techpowerdetector-discover` utility inventories USB devices/hubs and Linux hwmon channels using standard sysfs interfaces. It is read-only and requires no board-specific driver. It reports whether USB authorization and runtime-PM policy attributes exist, but explicitly does **not** misrepresent either as electrical port power switching. Sensor channels are not automatically mapped to USB ports without documented evidence. Run `techpowerdetector-discover --json` for machine-readable capability data. The electrical power-switch backend remains unavailable on generic hardware until a validated broker-side adapter is present.
+
 ### Real hardware failure detection
 
 This functionality is part of the installed Linux CLI, not just the virtual-device test. `techbrute device-state /dev/sdX [expected-VID:PID]` checks whether the block node exists, makes a bounded read-only capacity request, and can compare the current USB VID:PID against the expected value. USB identity is read from the real sysfs USB-device ancestry; resume also compares the recorded USB Hardware ID before starting ddrescue. During imaging, techBrute watches for the block node disappearing and checks the bounded block-capacity ioctl every five seconds. On disconnect or failed communication check it terminates the ddrescue process group and preserves the raw image, mapfile, and source identity record.
