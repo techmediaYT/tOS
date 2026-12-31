@@ -5,14 +5,14 @@ This repository contains the tOS project entry point and recovery tooling.
 ## Current implementation
 
 - [tOSERK scanner prototype](tools/toserkscan.py) — read-only signed-manifest assessment. It remains a prototype and is not yet a production trust system.
-- [techBrute native C++ utility](tools/techbrute/) — storage inventory, SMART diagnostics, and resumable disk imaging through GNU ddrescue. No Python runtime is used by techBrute.
+- [techBrute native C++ utility](tools/techbrute/) — block-device inventory, SMART diagnostics, resumable raw imaging, partition/filesystem inspection, structure-aware filesystem recovery, and signature-based carving. No Python runtime is used by techBrute.
 
 ## Build techBrute
 
 Dependencies on Debian/Ubuntu:
 
 ```sh
-sudo apt install build-essential cmake util-linux smartmontools gddrescue testdisk
+sudo apt install build-essential cmake util-linux smartmontools gddrescue testdisk sleuthkit
 cmake -S tools/techbrute -B build/techbrute -DCMAKE_BUILD_TYPE=Release
 cmake --build build/techbrute --parallel
 sudo cmake --install build/techbrute
@@ -25,25 +25,37 @@ techbrute inventory
 techbrute health /dev/sdX
 sudo techbrute rescue-image /dev/sdX /path/on/a/different-drive/disk.img
 techbrute inspect-image /path/disk.img
-sudo techbrute deep-rescue /path/disk.img /mnt/healthy-empty-drive/recovered
+sudo techbrute filesystem-info /path/disk.img
+sudo techbrute filesystem-info /path/disk.img PARTITION_START_SECTOR
+sudo techbrute structure-rescue /path/disk.img /mnt/healthy-empty-drive/recovered deleted PARTITION_START_SECTOR
+sudo techbrute deep-rescue /path/disk.img /mnt/healthy-empty-drive/carved
 ```
 
-Imaging uses a persistent `.map` file and can resume after interruption by rerunning the same command with the same source and image path. The source is never used as an output destination. techBrute refuses to overwrite an existing image or mapfile, checks the destination's physical disk and SMART health, and requires explicit confirmation. GNU ddrescue performs the initial low-stress pass; a retry pass is separately confirmed because it can stress failing media.
+### Recovery layers
 
-**Current scope is deliberately limited:** techBrute performs raw imaging, read-only image inspection, and PhotoRec-based signature carving to a separate empty destination. Carving cannot preserve original directory paths or reliably restore original filenames and metadata. Filesystem reconstruction, structure-aware directory recovery, filesystem repair, and partition-table rewriting are not implemented. The raw image preserves the source's sectors for later analysis. Do not treat an image as proof of recovered files.
+1. **Acquire first:** rescue-image uses GNU ddrescue and a persistent .map file. Re-run the same command after interruption to resume. The first pass is low-stress; retries require separate confirmation.
+2. **Inspect without mounting:** inspect-image and filesystem-info read partition and filesystem metadata from the image. filesystem-info reports partition start sectors; pass the selected sector offset to inspect a filesystem.
+3. **Structure-aware recovery:** structure-rescue uses The Sleuth Kit (tsk_recover) to restore files and directory paths when filesystem metadata remains readable. Modes are deleted (unallocated entries), allocated (currently allocated entries), and all. For partitioned disk images, supply the partition's start sector shown by filesystem-info. Original names and paths are retained where metadata allows; damaged metadata, fragmented files, encryption, unsupported filesystems, and overwritten sectors limit recovery.
+4. **Deep carving:** deep-rescue uses PhotoRec when filesystem structures are too damaged. It finds file signatures but generally cannot restore original paths or filenames.
+
+### Safety boundaries
+
+The source disk is never a recovery destination. Image output and recovered files must be on a different physical disk from the source image/device. Recovery destinations must be empty and existing output files are not overwritten. The utility checks destination SMART health where available and refuses a destination that reports a failing SMART status. Unknown SMART health is warned about, not treated as healthy. Recovery actions require explicit typed confirmation.
+
+Do not run filesystem repair tools against the original failing device. This tool does not rewrite partition tables or repair filesystems. Preserve the raw image and ddrescue mapfile before attempting additional recovery passes. A successful extraction command does not guarantee every recovered file is complete or usable.
 
 ## Architecture
 
-- [Recovery and Trust Architecture](docs/RECOVERY_ARCHITECTURE.md) — design baseline for tUH, the encrypted `/base` rebuild vault, tRE/tRDE, techBrute, tOSERK, network lockdown, and staged implementation.
+- [Recovery and Trust Architecture](docs/RECOVERY_ARCHITECTURE.md) — design baseline for tUH, the encrypted /base rebuild vault, tRE/tRDE, techBrute, tOSERK, network lockdown, and staged implementation.
 
 **tOSERK is a recovery-focused configuration of tOS Live, not a separate OS distribution.** It reuses the tOS Live base and tDE desktop with recovery-specific packages, services, policies, and startup assessment.
 
 ## CI
 
-GitHub Actions builds techBrute with CMake and runs its CLI smoke test. The existing tOSERK scanner tests remain separate.
+GitHub Actions builds techBrute with CMake, checks the CLI help surface, and verifies that the Sleuth Kit recovery tool is available. The existing tOSERK scanner tests remain separate.
 
 ## Implementation status
 
-techBrute now has a native executable and a first resumable imaging workflow, but is not yet the complete ddrescue-plus recovery suite previously specified. No production signing keys, bootable tRE/tOSERK image, encrypted `/base`, tUH service, filesystem reconstruction engine, or end-to-end recovery workflow is delivered yet.
+techBrute now has a native recovery pipeline covering raw acquisition, filesystem metadata inspection, structure-aware extraction, and signature carving. It is not a full forensic suite: no custom filesystem reconstruction engine, guaranteed recovery of overwritten data, filesystem repair, partition-table rewriting, hardware-level firmware recovery, or end-to-end bootable tRE/tOSERK image is delivered. Production signing keys, encrypted /base, and the tUH service are separate tOS architecture work.
 
 For more information, visit https://t-os.onepage.me.
