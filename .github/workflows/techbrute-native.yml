@@ -9,11 +9,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install build tools
-        run: sudo apt-get update && sudo apt-get install -y cmake g++
+      - name: Install build tools and recovery backends
+        run: sudo apt-get update && sudo apt-get install -y cmake g++ sleuthkit
       - name: Configure
         run: cmake -S tools/techbrute -B build/techbrute -DCMAKE_BUILD_TYPE=Release
       - name: Build
         run: cmake --build build/techbrute --parallel 2
-      - name: Smoke test
-        run: build/techbrute/techbrute --help
+      - name: CLI and recovery backend smoke tests
+        run: |
+          build/techbrute/techbrute --help | tee /tmp/techbrute-help.txt
+          grep -q "structure-rescue" /tmp/techbrute-help.txt
+          grep -q "filesystem-info" /tmp/techbrute-help.txt
+          tsk_recover -V
+          mmls -V
+          fsstat -V
