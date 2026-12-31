@@ -174,43 +174,35 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
     }
     setpgid(pid,pid);
     int status=0;
+    auto stopForDeviceFailure=[&](const std::string& reason) {
+        std::cerr<<"CRITICAL: "<<reason<<" Stopping ddrescue and preserving the image, mapfile and identity record.\\n";
+        kill(-pid,SIGTERM);
+        for(int i=0;i<20;++i) {
+            if(waitpid(pid,&status,WNOHANG)==pid) return 125;
+            usleep(50000);
+        }
+        kill(-pid,SIGKILL);
+        while(waitpid(pid,&status,0)<0 && errno==EINTR) {}
+        return 125;
+    };
+    auto nextProbe=std::chrono::steady_clock::now();
     for(;;) {
         pid_t done=waitpid(pid,&status,WNOHANG);
         if(done==pid) return WIFEXITED(status)?WEXITSTATUS(status):128;
         if(done<0 && errno!=EINTR) return 128;
         struct stat sourceStat{};
-        if(stat(sourcePath.c_str(),&sourceStat)!=0 || !S_ISBLK(sourceStat.st_mode)) {
-            std::cerr<<"CRITICAL: DEVICE DISCONNECTED — the storage block node disappeared during imaging. Stopping ddrescue and preserving the image, mapfile and identity record.\n";
-            kill(-pid,SIGTERM);
-            for(int i=0;i<20;++i) {
-                if(waitpid(pid,&status,WNOHANG)==pid) return 125;
-                usleep(50000);
-            }
-            kill(-pid,SIGKILL);
-            while(waitpid(pid,&status,0)<0 && errno==EINTR) {}
-            return 125;
+        if(stat(sourcePath.c_str(),&sourceStat)!=0 || !S_ISBLK(sourceStat.st_mode))
+            return stopForDeviceFailure("DEVICE DISCONNECTED — the storage block node disappeared during imaging.");
+        const auto now=std::chrono::steady_clock::now();
+        if(now>=nextProbe) {
+            // Bounded read-only capacity ioctl: no extra media-sector reads.
+            int probeStatus=command({"timeout","3s","blockdev","--getsize64",sourcePath});
+            if(probeStatus!=0)
+                return stopForDeviceFailure("DEVICE NOT RESPONDING — the block node exists, but a bounded storage-control request failed or timed out.");
+            nextProbe=now+std::chrono::seconds(5);
         }
         usleep(100000);
     }
-}
-static bool exists_cmd(const char* name) {
-    const char* path=getenv("PATH"); if(!path) return false; std::stringstream ss(path); std::string d;
-    while(std::getline(ss,d,':')) if(access((d+"/"+name).c_str(),X_OK)==0) return true;
-    return false;
-}
-static std::optional<bool> smart_health(const std::string& dev) {
-    if(!exists_cmd("smartctl")) return std::nullopt;
-    int st=0;
-    auto lines=run_capture({"smartctl","-j","-H",dev},st);
-    std::string json; for(const auto& line:lines) json+=line;
-    // smartctl exit bits 0-2 indicate command/open/communication errors;
-    // bit 3 indicates failing SMART health. Higher bits are warnings.
-    if(st & 0x08) return false;
-    if(st & 0x07) return std::nullopt;
-    std::smatch match;
-    static const std::regex passed(R"("smart_status"\s*:\s*\{[^}]*"passed"\s*:\s*(true|false))");
-    if(std::regex_search(json,match,passed)) return match[1].str()=="true";
-    return std::nullopt;
 }
 static bool usb_hardware_id_present(const std::string& id) {
     auto colon=id.find(':');
