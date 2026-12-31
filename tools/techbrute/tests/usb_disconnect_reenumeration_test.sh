@@ -14,6 +14,8 @@ loop=""
 dm="tbrute_usb_$$"
 replacement="tbrute_reenum_$"
 monitor_dm=""
+event_dm=""
+event_pid=""
 udev_log="$TEST_OUTPUT/udev-events.log"
 mkdir -p "$src_mount" "$dest" "$TEST_OUTPUT"
 monitor_pid=""
@@ -25,6 +27,8 @@ cleanup() {
   [[ -z "$monitor_rescue_pid" ]] || kill "$monitor_rescue_pid" 2>/dev/null
   [[ -z "$monitor_pid" ]] || kill "$monitor_pid" 2>/dev/null
   [[ -z "$monitor_dm" ]] || dmsetup remove "$monitor_dm" 2>/dev/null
+  [[ -z "$event_pid" ]] || kill "$event_pid" 2>/dev/null
+  [[ -z "$event_dm" ]] || dmsetup remove "$event_dm" 2>/dev/null
   dmsetup remove "$replacement" 2>/dev/null
   dmsetup remove "$dm" 2>/dev/null
   [[ -z "$loop" ]] || losetup -d "$loop"
@@ -137,6 +141,7 @@ dmsetup remove "$monitor_dm"
 set +e
 wait "$monitor_rescue_pid"
 monitor_rc=$?
+monitor_rescue_pid=""
 set -e
 cat "$TEST_OUTPUT/active-disconnect.log"
 if [[ $monitor_rc -ne 125 ]] || ! grep -q "DEVICE DISCONNECTED" "$TEST_OUTPUT/active-disconnect.log"; then
@@ -159,6 +164,7 @@ for _ in $(seq 1 100); do [[ -e "$work/fake-overcurrent-started" ]] && break; sl
 set +e
 wait "$event_pid"
 event_rc=$?
+event_pid=""
 set -e
 cat "$TEST_OUTPUT/overcurrent-stop.log"
 if [[ $event_rc -ne 125 ]] || ! grep -q "USB OVERCURRENT" "$TEST_OUTPUT/overcurrent-stop.log"; then
