@@ -1,6 +1,6 @@
 # techBoot design baseline
 
-**Status:** design captured; no bootloader implementation is present in this repository.
+**Status:** native running-system Qt prototype implemented; pre-OS EFI boot manager and full platform integration remain unimplemented.
 
 ## Platform assumptions
 
@@ -42,6 +42,12 @@ The entries above are examples from the sketch, not fixed menu entries. techBoot
 - **techInstaller:** installs the tOS base, kernel/initramfs, Plymouth assets, techBoot files, and recovery layout; validates the installed boot path before declaring success.
 - **tOSERK / tRE:** recovery environments. They are separate boot targets, not merely menu themes.
 
+## Prototype implemented
+
+`tools/techboot/` now contains a native C++17 / Qt 6 Widgets running-system prototype. It reads firmware entries with `efibootmgr -v`, renders per-OS marks for tOS, Windows Boot Manager and Fedora (with a neutral unknown fallback), shows UEFI entry IDs and available device-path details, and can request a one-time `BootNext` selection followed by reboot. It includes read-only startup-check reporting, an Advanced startup placeholder, and explicit restart/shutdown controls. A GitHub Actions workflow builds the prototype.
+
+The prototype runs inside an already booted Linux session; it is not the pre-OS techBoot EFI application shown in the ultimate architecture. It does not yet discover every distro by mounting disks, verify EFI loader signatures, enumerate external ERK devices, register internal tRE, or provide a firmware-level fallback. The logos are currently vector-drawn identity marks, not official vendor artwork packages.
+
 ## Not implemented yet
 
-This repository currently has no tOS root-filesystem definition, kernel/initramfs build, EFI application or bootloader source, Plymouth theme package, techInstaller source, install-image builder, or hardware boot test harness. The sketch and this document do not constitute an executable boot manager. Implementation should begin only after the tOS base image and installer interfaces are added, so techBoot can be built and tested against real EFI files and installed layouts.
+This repository still has no tOS root-filesystem definition, kernel/initramfs build, EFI application or pre-OS bootloader source, Plymouth theme package, techInstaller source, install-image builder, or hardware boot test harness. The prototype is useful for developing the menu experience and safe UEFI entry-selection flow, but it does not make the machine boot through techBoot before Linux starts. Full integration depends on the tOS base image, installer interfaces, signed loader assets and real firmware testing.
