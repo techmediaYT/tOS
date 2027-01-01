@@ -61,6 +61,11 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Wpedantic tools/techbrute/techportbroker_hardware.cpp tools/techbrute/tests/techportbroker_hardware_test.cpp -o /tmp/techportbroker-hardware-test
           /tmp/techportbroker-hardware-test
 
+      - name: Test independent broker sensor validation
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Wpedantic tools/techbrute/techportbroker_sensors.cpp tools/techbrute/tests/techportbroker_sensors_test.cpp -o /tmp/techportbroker-sensors-test
+          sudo /tmp/techportbroker-sensors-test
+
       - name: Compile isolated tPD sensor evaluator test
         run: |
           g++ -std=c++17 -pthread tools/techbrute/tests/techpowerdetector_sensor_test.cpp -o /tmp/techpowerdetector-sensor-test
