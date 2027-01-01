@@ -7,7 +7,8 @@ except KeyError: subprocess.check_call(["groupadd","--system","techport"])
 try: pwd.getpwnam("techpowerdetector")
 except KeyError: subprocess.check_call(["useradd","--system","--no-create-home","--shell","/usr/sbin/nologin","techpowerdetector"])
 subprocess.check_call(["usermod","-a","-G","techport","techpowerdetector"])
-server=subprocess.Popen([binary,"--serve"],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True)
+test_env=os.environ.copy(); test_env["TECHPORTBROKER_TEST_MODE"]="1"
+server=subprocess.Popen([binary,"--serve"],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True,env=test_env)
 path="/run/techbrute/techportbroker.sock"
 try:
     for _ in range(100):
