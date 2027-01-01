@@ -37,6 +37,20 @@ jq -e '
 
 install -m 0644 "$out/integrity.manifest.json" "$root/usr/lib/tos/integrity.manifest.json"
 install -m 0644 "$out/integrity.manifest.json.sig" "$root/usr/lib/tos/integrity.manifest.sig"
+expect_critical() {
+  local expression="$1" json rc
+  set +e
+  json="$("$scanner" --identify-root "$root" --public-key "$keys/release-public.pem" --json)"
+  rc=$?
+  set -e
+  if [[ $rc -ne 3 ]]; then
+    printf '%s\n' "$json" >&2
+    echo "Expected scanner exit status 3 for a critical integrity result; got $rc" >&2
+    exit 1
+  fi
+  jq -e "$expression" <<<"$json" >/dev/null
+}
+
 "$scanner" --identify-root "$root" --public-key "$keys/release-public.pem" --json \
   | jq -e '.integrity_status == "healthy" and .recommended_mode == "manual-maintenance"' >/dev/null
 
@@ -44,17 +58,15 @@ install -m 0644 "$out/integrity.manifest.json.sig" "$root/usr/lib/tos/integrity.
 # must reject the payload without following the link or hashing its target.
 mv "$root/usr/bin/techconfig" "$root/usr/bin/techconfig.real"
 ln -s techconfig.real "$root/usr/bin/techconfig"
-"$scanner" --identify-root "$root" --public-key "$keys/release-public.pem" --json \
-  | jq -e '.integrity_status == "critical" and
-           any(.integrity_checks[]; .name == "usr/bin/techconfig" and .status == "critical")' >/dev/null
+expect_critical '.integrity_status == "critical" and
+                  any(.integrity_checks[]; .name == "usr/bin/techconfig" and .status == "critical")'
 rm "$root/usr/bin/techconfig"
 mv "$root/usr/bin/techconfig.real" "$root/usr/bin/techconfig"
 
 # Manifest and detached signature are also opened without following symlinks.
 mv "$root/usr/lib/tos/integrity.manifest.json" "$root/usr/lib/tos/integrity.manifest.real"
 ln -s integrity.manifest.real "$root/usr/lib/tos/integrity.manifest.json"
-"$scanner" --identify-root "$root" --public-key "$keys/release-public.pem" --json \
-  | jq -e '.integrity_status == "critical"' >/dev/null
+expect_critical '.integrity_status == "critical"'
 rm "$root/usr/lib/tos/integrity.manifest.json"
 mv "$root/usr/lib/tos/integrity.manifest.real" "$root/usr/lib/tos/integrity.manifest.json"
 
@@ -69,9 +81,8 @@ mv "$root/usr/lib/tos/integrity.manifest.sig.real" "$root/usr/lib/tos/integrity.
 mkdir -p "$tmp/outside-inventory"
 printf 'outside\\n' > "$tmp/outside-inventory/unlisted"
 ln -s "$tmp/outside-inventory" "$root/usr/bin/unexpected-directory"
-"$scanner" --identify-root "$root" --public-key "$keys/release-public.pem" --json \
-  | jq -e '.integrity_status == "critical" and
-           any(.integrity_checks[]; .name == "closed_world_inventory" and .status == "critical")' >/dev/null
+expect_critical '.integrity_status == "critical" and
+                  any(.integrity_checks[]; .name == "closed_world_inventory" and .status == "critical")'
 rm "$root/usr/bin/unexpected-directory"
 
 # A correctly signed but unsupported manifest version is still untrusted.
@@ -80,9 +91,8 @@ cp "$root/usr/lib/tos/integrity.manifest.sig" "$tmp/manifest-v2.sig"
 jq '.format = 3' "$tmp/manifest-v2.json" > "$root/usr/lib/tos/integrity.manifest.json"
 openssl dgst -sha256 -sign "$keys/release-private.pem" \
   -out "$root/usr/lib/tos/integrity.manifest.sig" "$root/usr/lib/tos/integrity.manifest.json"
-"$scanner" --identify-root "$root" --public-key "$keys/release-public.pem" --json \
-  | jq -e '.integrity_status == "critical" and
-           any(.integrity_checks[]; .name == "manifest_format" and .status == "critical")' >/dev/null
+expect_critical '.integrity_status == "critical" and
+                  any(.integrity_checks[]; .name == "manifest_format" and .status == "critical")'
 cp "$tmp/manifest-v2.json" "$root/usr/lib/tos/integrity.manifest.json"
 cp "$tmp/manifest-v2.sig" "$root/usr/lib/tos/integrity.manifest.sig"
 
