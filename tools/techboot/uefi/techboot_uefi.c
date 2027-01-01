@@ -165,13 +165,13 @@ static VOID draw_menu(EFI_SYSTEM_TABLE *st, UINTN selected, UINTN first) {
         UINTN index = first + row;
         CHAR16 line[256];
         CHAR16 mark[2] = { gOptions[index].description[0], 0 };
-        SPrint(line, sizeof(line), L"%s  %s",
-               index == selected ? L">" : L" ", gOptions[index].description);
+        SPrint(line, sizeof(line), L"%s", gOptions[index].description);
         fill_rect(24, 150 + row * 19, 720, 18,
                   index == selected ? 54 : 27,
                   index == selected ? 43 : 27,
                   index == selected ? 76 : 38);
         fill_rect(48, 150 + row * 19, 18, 18, 139, 103, 207);
+        print_at(st, 4, 8 + row, index == selected ? L">" : L" ");
         print_at(st, 6, 8 + row, mark);
         print_at(st, 10, 8 + row, line);
     }
