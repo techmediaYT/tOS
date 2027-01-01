@@ -32,6 +32,7 @@
 #include <linux/fs.h>
 #include <vector>
 #include "assume_risk_auth.h"
+#include "techbrute_sanitize.h"
 
 namespace fs = std::filesystem;
 
@@ -1305,7 +1306,7 @@ static int port_request(const std::string& port,const std::string& operation) {
 }
 static void usage() {
     std::cout<<"techBrute — automatic storage detection and data recovery\n\n"
-      <<"Usage:\n  sudo techBrute                 (auto-detect and interactive workflow)\n  sudo techBrute recover [/dev/sdX] [recovery-root] [--assume-risk]\n  sudo techBrute scan [/dev/sdX]\n  sudo techBrute resume /dev/sdX /path/disk.img\n  techbrute status /path/disk.img\n  techbrute partition-map /path/disk.img [report.txt]\n  sudo techBrute -g              (full graphical interface)\n  techbrute inventory\n  techbrute device-state /dev/sdX [expected-VID:PID]\n  sudo techbrute port-request 1-2 STATUS|DISABLE_PORT|ENABLE_PORT|RESET_PORT|REENUMERATE\n  techbrute health /dev/sdX\n  techbrute report /dev/sdX [report.txt]\n  sudo techbrute prepare-session /dev/sdX /recovery\n"
+      <<"Usage:\n  sudo techBrute                 (auto-detect and interactive workflow)\n  sudo techBrute recover [/dev/sdX] [recovery-root] [--assume-risk]\n  sudo techBrute sanitize /dev/sdX|/dev/sdX1 [--method auto|crypto|block|secure-discard] [--dry-run|--execute] [--safe-mode]\n  sudo techBrute scan [/dev/sdX]\n  sudo techBrute resume /dev/sdX /path/disk.img\n  techbrute status /path/disk.img\n  techbrute partition-map /path/disk.img [report.txt]\n  sudo techBrute -g              (full graphical interface)\n  techbrute inventory\n  techbrute device-state /dev/sdX [expected-VID:PID]\n  sudo techbrute port-request 1-2 STATUS|DISABLE_PORT|ENABLE_PORT|RESET_PORT|REENUMERATE\n  techbrute health /dev/sdX\n  techbrute report /dev/sdX [report.txt]\n  sudo techbrute prepare-session /dev/sdX /recovery\n"
       <<"  techbrute rescue-image /dev/sdX /path/on/other-drive/disk.img\n"
       <<"  techbrute filesystem-info /path/disk.img [partition-start-sector]\n"
       <<"  sudo techbrute structure-rescue /path/disk.img /mnt/healthy/recovered [deleted|allocated|all] [partition-start-sector]\n"
@@ -1322,6 +1323,7 @@ int main(int argc,char** argv) {
         std::string cmd=argv[1];
         if(cmd=="--help" || cmd=="-h" || cmd=="help") { usage(); return 0; }
         if(cmd=="-g" || cmd=="--gui") return launch_gui();
+        if(cmd=="sanitize") return techbrute::sanitize(argc,argv);
         if(cmd=="inventory") return inventory();
         if(cmd=="port-request" && argc==4) return port_request(argv[2],argv[3]);
         if(cmd=="port-request") throw std::runtime_error("usage: sudo techbrute port-request 1-2 STATUS|DISABLE_PORT|ENABLE_PORT|RESET_PORT|REENUMERATE");

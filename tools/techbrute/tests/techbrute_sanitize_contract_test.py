@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+from pathlib import Path
+root=Path(__file__).resolve().parents[3]
+s=(root/"tools/techbrute/techbrute_sanitize.cpp").read_text()
+p=(root/"tools/techbrute/techbrute_partition_sanitize.cpp").read_text()
+m=(root/"tools/techbrute/techbrute.cpp").read_text()
+c=(root/"tools/techbrute/CMakeLists.txt").read_text()
+assert 'cmd=="sanitize"' in m and 'techbrute_sanitize.cpp' in c and 'techbrute_partition_sanitize.cpp' in c
+for token in ['"nvme","sanitize"', '--sanitize-crypto-scramble', '--sanitize-block-erase', 'crypto_scramble', 'block_erase', 'SANITIZE "+dev.string()+" "+serial', 'bool scsiTransport=', 'sg_opcodes', 'sg_sanitize', 'sg_inq', 'peripheral device type: disk', 'scsi_sanitize_supported', 'std::to_string(sa)', 'SCSI SANITIZE', 'tran=="usb"', 'running system/root device', 'another namespace on this NVMe controller', "running system's NVMe controller ancestry", 'last sanitize operation completed without error', 'ATA reports sanitize completed without error', 'Sanitize Status', 'I understand this will permanently erase all data on this drive', 'sanitize_partition', 'authorize_system_sanitize', 'secure-discard']:
+ assert token in s, token
+for token in ['BLKSECDISCARD', 'SANITIZE-PARTITION', 'I understand this will permanently erase all data on this partition', 'I understand this will permanently erase the system drive']:
+ assert token in p, token
+assert 'bool execute=false,safeMode=false' in s and 'a=="--safe-mode"' in s
+assert 'authorize_system_sanitize(safeMode)' in s and 'authorize_system_sanitize(safeMode)' in p
+assert 'Are you CERTAIN you want to continue?' in p
+assert '--safe-mode: Are you CERTAIN you want to continue?' in p
+assert 'certainty!="YES"' in p and 'second!="YES"' in p
+assert 'authorize_system_sanitize(bool safeMode)' in p
+assert 'if(execute&&!authorize_system_sanitize(safeMode))' in s
+assert 'systemTarget&&!authorize_system_sanitize(safeMode)' in p
+print("PASS: whole-drive and partition sanitize paths are capability-gated, require system-drive certainty confirmations (twice in --safe-mode), typed phrases, and authenticated override.")

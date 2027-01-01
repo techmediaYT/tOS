@@ -9,7 +9,9 @@ The native executable is in [techbrute/](techbrute/). It is built with CMake and
 Debian/Ubuntu:
 
 ```sh
-sudo apt install build-essential cmake libpam0g-dev coreutils util-linux smartmontools gddrescue testdisk sleuthkit
+sudo apt install build-essential cmake libpam0g-dev coreutils util-linux smartmontools gddrescue testdisk sleuthkit hdparm sg3-utils
+# Optional: NVMe controller-native sanitize support
+sudo apt install nvme-cli
 # Optional: Qt 6 GUI with compositor-owned techBlur on Wayland
 sudo apt install qt6-base-dev qt6-wayland-dev qt6-wayland-private-dev qt6-base-private-dev
 # Optional: native Wayland techBlur integration and Qt private platform interface
@@ -26,6 +28,10 @@ sudo techBrute scan
 sudo techBrute scan /dev/sda
 sudo techBrute recover
 sudo techBrute recover /dev/sda
+## Sanitize whole drives or individual partitions\n\n`sanitize /dev/sdX` uses controller-native NVMe/ATA/SCSI sanitize and erases the entire drive. `sanitize /dev/sdX1 --method secure-discard` targets only that partition with Linux `BLKSECDISCARD`; it refuses devices that reject secure discard and never falls back to ordinary discard or host overwrites. Partition-table metadata and neighboring partitions are outside the requested range. Secure discard semantics depend on device firmware and are not forensic proof of every flash cell.\n\nSystem-drive or system-partition targets trigger a prominent warning. Bypassing that warning requires the exact phrase `I understand this will permanently erase the system drive` and PAM authentication for the invoking account (plus root when separate). This does not make an active root filesystem safe to erase; it authorizes the attempt and the OS may crash or the kernel/device may reject it. Both operation types also require typed target identity and final confirmation.\n\n```sh\n# Partition-only preview\nsudo techBrute sanitize /dev/sdX1 --method secure-discard --dry-run\n# Destructive partition-only sanitize\nsudo techBrute sanitize /dev/sdX1 --method secure-discard --execute\n```\n\n# Preview the drive sanitize method without erasing anything
+sudo techBrute sanitize /dev/sdX --method auto --dry-run
+# Destructive: prompts for the exact displayed serial before erasing
+sudo techBrute sanitize /dev/sdX --method auto --execute
 # Optional extreme-risk override (phrase + invoking-user PAM password + root PAM password if separate)
 sudo techBrute recover /dev/sda /recovery --assume-risk
 sudo techBrute -g
@@ -128,3 +134,7 @@ This reads the image with Sleuth Kit `mmls`, reports detected partition start/en
 ### Extreme-risk override (`--assume-risk`)
 
 The override requires the exact phrase `I understand the risks of this operation`, PAM authentication for the invoking OS account, and a second PAM authentication for root when the invoking account is not root. A locked root account or unavailable root password fails closed. Passwords are read through a private process input channel in the GUI, verified by PAM, and never written to logs or configuration. The override relaxes techBrute-owned source-mounted, SMART-health, insufficient-capacity, source-identity, output-overwrite, non-empty extraction-destination, and live telemetry/heartbeat/kernel-fault/disconnect stops. Passwords are not written to logs or configuration; terminal echo is disabled for PAM password prompts. The same-physical-device source/destination prohibition remains absolute. The independent techPortBroker `STATUS SAFE` check and its sensor validation/fault latches remain active and cannot be bypassed.
+
+### Whole-drive sanitize
+
+`techBrute sanitize /dev/sdX` operates on the whole physical disk. It defaults to a non-destructive method/capability preview. `--method auto` prefers cryptographic erase when advertised, otherwise controller block erase; `--method crypto` and `--method block` require that exact capability. `--execute` sends the controller sanitize command only after two separate confirmations: the exact `SANITIZE <device-path> <serial>` identity string and the exact phrase `${phrase}`. The command waits for the controller's completion status and reports failure or timeout rather than claiming success. NVMe uses controller-level NVMe Sanitize; ATA uses the ATA Sanitize Device feature set through hdparm; SCSI/SAS and compatible USB mass-storage devices use the SCSI SANITIZE command through sg3_utils, but only when REPORT SUPPORTED OPERATION CODES advertises the selected erase service action. Many USB flash drives do not implement SANITIZE and will be refused. USB bridges that do not pass through SCSI commands are refused. Network/FC bridges, RAID/device-mapper holders, mounted drives, and the running system disk are refused. There is deliberately no weaker overwrite fallback for SSDs or devices with unknown remapping behaviour. Controller-reported success is not a forensic certification of every physical cell. The drive is left unpartitioned and unformatted.
