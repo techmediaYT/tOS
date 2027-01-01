@@ -421,6 +421,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         for item in assessments:
             print(f"{item.root}: {item.status.upper()} ({item.installation_id})")
+            print(f"  Recommended startup mode: {item.recommended_mode}")
             for check in item.checks:
                 print(f"  [{check.status.upper()}] {check.name}: {check.detail}")
 
