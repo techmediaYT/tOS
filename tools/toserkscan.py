@@ -186,13 +186,16 @@ def assess(root_value: str | Path, public_key_value: str | Path) -> Assessment |
     seen: set[str] = set()
     inventory_roots: list[Path] = []
     mutable_paths: set[str] = set()
+    required_critical_paths: set[str] = set()
     if manifest_format == 2:
         raw_roots = document.get("inventory_roots")
         raw_mutable = document.get("mutable_paths", [])
+        raw_critical = document.get("critical_paths")
         if (not isinstance(raw_roots, list) or not raw_roots
-                or not isinstance(raw_mutable, list)):
+                or not isinstance(raw_mutable, list)
+                or not isinstance(raw_critical, list) or not raw_critical):
             result.checks.append(Check("inventory_format", "critical",
-                                      "format 2 requires non-empty inventory_roots and a mutable_paths list"))
+                                      "format 2 requires inventory_roots, mutable_paths, and non-empty critical_paths lists"))
             return result
         for raw in raw_roots:
             rel = _safe_manifest_path(raw) if isinstance(raw, str) else None
@@ -202,6 +205,21 @@ def assess(root_value: str | Path, public_key_value: str | Path) -> Assessment |
                 critical_failures += 1
             else:
                 inventory_roots.append(rel)
+        for raw in raw_critical:
+            rel = _safe_manifest_path(raw) if isinstance(raw, str) else None
+            if rel is None or not any(
+                rel == inventory_root or inventory_root in rel.parents
+                for inventory_root in inventory_roots
+            ):
+                result.checks.append(Check("critical_path", "critical",
+                                          f"invalid or out-of-inventory critical path: {raw!r}"))
+                critical_failures += 1
+            elif rel.as_posix() in required_critical_paths:
+                result.checks.append(Check("critical_path", "critical",
+                                          f"duplicate critical path: {raw!r}"))
+                critical_failures += 1
+            else:
+                required_critical_paths.add(rel.as_posix())
         for raw in raw_mutable:
             rel = _safe_manifest_path(raw) if isinstance(raw, str) else None
             if rel is None or not any(
@@ -238,6 +256,11 @@ def assess(root_value: str | Path, public_key_value: str | Path) -> Assessment |
         seen.add(rel_text)
         rel = _safe_manifest_path(rel_text)
         assert rel is not None
+        if manifest_format == 2 and rel_text in required_critical_paths and not critical:
+            result.checks.append(Check(rel_text, "critical",
+                                       "required critical system file is incorrectly marked non-critical"))
+            critical_failures += 1
+            continue
         if manifest_format == 2 and not any(
             rel == inventory_root or inventory_root in rel.parents
             for inventory_root in inventory_roots
@@ -288,6 +311,17 @@ def assess(root_value: str | Path, public_key_value: str | Path) -> Assessment |
             degraded_failures += 1
 
     if manifest_format == 2 and inventory_roots:
+        missing_critical = required_critical_paths - seen
+        for missing in sorted(missing_critical):
+            result.checks.append(Check(missing, "critical",
+                                       "required critical system file is absent from the signed file manifest"))
+            critical_failures += 1
+        for mutable in sorted(mutable_paths):
+            mutable_file = root / mutable
+            if not _is_safe_regular_file(mutable_file):
+                result.checks.append(Check(mutable, "critical",
+                                           "declared mutable file is missing, non-regular, or unsafe"))
+                critical_failures += 1
         # Closed-world check: every regular file under protected roots must be
         # listed in the signed manifest or explicitly declared mutable.
         for inventory_root in inventory_roots:
