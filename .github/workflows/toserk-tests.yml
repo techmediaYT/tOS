@@ -21,6 +21,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Install manifest-generation test dependency
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y jq
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -28,3 +32,5 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Check CLI help
         run: python tools/toserkscan.py --help
+      - name: Test signed manifest generator
+        run: bash tools/tests/toserkscan_manifest_test.sh
