@@ -9,7 +9,7 @@ The native executable is in [techbrute/](techbrute/). It is built with CMake and
 Debian/Ubuntu:
 
 ```sh
-sudo apt install build-essential cmake coreutils util-linux smartmontools gddrescue testdisk sleuthkit
+sudo apt install build-essential cmake libpam0g-dev coreutils util-linux smartmontools gddrescue testdisk sleuthkit
 # Optional: Qt 6 GUI with compositor-owned techBlur on Wayland
 sudo apt install qt6-base-dev qt6-wayland-dev qt6-wayland-private-dev qt6-base-private-dev
 # Optional: native Wayland techBlur integration and Qt private platform interface
@@ -26,6 +26,8 @@ sudo techBrute scan
 sudo techBrute scan /dev/sda
 sudo techBrute recover
 sudo techBrute recover /dev/sda
+# Optional extreme-risk override (phrase + invoking-user PAM password + root PAM password if separate)
+sudo techBrute recover /dev/sda /recovery --assume-risk
 sudo techBrute -g
 ```
 
@@ -86,12 +88,12 @@ sudo techbrute port-request 1-2 REENUMERATE
 
 The broker authenticates local peer credentials, accepts telemetry only from the dedicated tPD account, rejects arbitrary operations, and persists fault latches. Healthy telemetry cannot clear a fault. Physical imaging also requires the broker to independently authorize a safe state.
 
-**Current limitation:** no board-specific validated USB power-control backend is installed. Therefore the broker denies all physical port operations and reports `CONTROL_BACKEND_UNAVAILABLE`; physical imaging is blocked rather than relying solely on tPD's potentially compromised safety claim. The broker must own any future privileged hardware adapter. Never test a short circuit by physically shorting a port.
+**Hardware backend:** techPortBroker includes a generic Linux USB hub-class backend over usbfs. It discovers the upstream hub and port from sysfs, inspects the standard USB 2.0/SuperSpeed hub descriptor, and permits electrical port-power switching only when the hub explicitly advertises individual switching. Ganged-power hubs and hubs without switching support are rejected. The broker independently reads the root-owned per-port sensor configuration and current sysfs measurements before `STATUS SAFE`, `ENABLE_PORT`, `RESET_PORT`, or `REENUMERATE`. Port disable remains a containment action and is allowed during a latched overcurrent fault when individual switching is supported. USB 3.x warm reset is intentionally unsupported; re-enumeration uses a verified per-port power cycle where available. Hardware with no suitable hub or calibrated per-port sensors continues to fail closed. No extra build library is required; the adapter uses the Linux USB device filesystem ioctl interface. Never test a short circuit by physically shorting a port.
 
 See [TECHPOWERDETECTOR_PROTOCOL.md](techbrute/TECHPOWERDETECTOR_PROTOCOL.md) for the protocol, units, thresholds and limitations.
 ### Universal hardware discovery
 
-The `techpowerdetector-discover` utility inventories USB devices/hubs and Linux hwmon channels using standard sysfs interfaces. It is read-only and requires no board-specific driver. It reports whether USB authorization and runtime-PM policy attributes exist, but explicitly does **not** misrepresent either as electrical port power switching. Sensor channels are not automatically mapped to USB ports without documented evidence. Run `techpowerdetector-discover --json` for machine-readable capability data. The electrical power-switch backend remains unavailable on generic hardware until a validated broker-side adapter is present.
+The `techpowerdetector-discover` utility inventories USB devices/hubs and Linux hwmon channels using standard sysfs interfaces. It is read-only and requires no board-specific driver. It reports whether USB authorization and runtime-PM policy attributes exist, but explicitly does **not** misrepresent either as electrical port power switching. Sensor channels are not automatically mapped to USB ports without documented evidence. Run `techpowerdetector-discover --json` for machine-readable capability data. The broker-side USB hub adapter is installed, but actual switching remains conditional on the connected hub advertising individual port power control and on independently validated per-port sensors.
 
 ### Real hardware failure detection
 
@@ -122,3 +124,7 @@ Image partition discovery:
 techbrute partition-map /recovery/path/disk.img /recovery/path/Reports/ImagePartitionMap.txt
 ```
 This reads the image with Sleuth Kit `mmls`, reports detected partition start/end sectors, and preserves raw `mmls` output when requested. It does not modify the source image.
+
+### Extreme-risk override (`--assume-risk`)
+
+The override requires the exact phrase `I understand the risks of this operation`, PAM authentication for the invoking OS account, and a second PAM authentication for root when the invoking account is not root. A locked root account or unavailable root password fails closed. Passwords are read through a private process input channel in the GUI, verified by PAM, and never written to logs or configuration. The override relaxes techBrute-owned source-mounted, SMART-health, insufficient-capacity, source-identity, output-overwrite, non-empty extraction-destination, and live telemetry/heartbeat/kernel-fault/disconnect stops. Passwords are not written to logs or configuration; terminal echo is disabled for PAM password prompts. The same-physical-device source/destination prohibition remains absolute. The independent techPortBroker `STATUS SAFE` check and its sensor validation/fault latches remain active and cannot be bypassed.

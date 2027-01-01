@@ -27,7 +27,7 @@ jobs:
       - name: Install build and test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake g++ python3 util-linux qt6-base-dev qt6-wayland-dev qt6-wayland-private-dev qt6-base-private-dev
+          sudo apt-get install -y cmake g++ libpam0g-dev python3 util-linux qt6-base-dev qt6-wayland-dev qt6-wayland-private-dev qt6-base-private-dev
 
       - name: Build techBrute, tPD and techPortBroker
         run: |
@@ -37,6 +37,9 @@ jobs:
           test -x build/techbrute/techbrute
           test -x build/techbrute/techpowerdetector
           test -x build/techbrute/techportbroker
+
+      - name: Test authenticated extreme-risk override contract
+        run: python3 tools/techbrute/tests/techbrute_assume_risk_contract_test.py
 
       - name: Test tPD signal, service and OOM termination handling
         run: |
@@ -55,6 +58,16 @@ jobs:
           python3 tools/techbrute/tests/techpowerdetector_discovery_test.py
           python3 tools/techbrute/techpowerdetector_discover.py --json >/tmp/tpd-discovery.json
           python3 -m json.tool /tmp/tpd-discovery.json >/dev/null
+
+      - name: Test generic USB hub capability and topology backend
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Wpedantic tools/techbrute/techportbroker_hardware.cpp tools/techbrute/tests/techportbroker_hardware_test.cpp -o /tmp/techportbroker-hardware-test
+          /tmp/techportbroker-hardware-test
+
+      - name: Test independent broker sensor validation
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Wpedantic tools/techbrute/techportbroker_sensors.cpp tools/techbrute/tests/techportbroker_sensors_test.cpp -o /tmp/techportbroker-sensors-test
+          sudo /tmp/techportbroker-sensors-test
 
       - name: Compile isolated tPD sensor evaluator test
         run: |

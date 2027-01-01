@@ -6,6 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_executable(techbrute techbrute.cpp)
+target_link_libraries(techbrute PRIVATE pam)
 target_compile_options(techbrute PRIVATE -Wall -Wextra -Wpedantic)
 install(TARGETS techbrute RUNTIME DESTINATION bin)
 
@@ -22,7 +23,7 @@ target_compile_options(techpowerdetector-exit-notify PRIVATE -Wall -Wextra -Wped
 install(TARGETS techpowerdetector-exit-notify RUNTIME DESTINATION bin)
 
 # Independent policy broker owns the privileged USB port-control boundary.
-add_executable(techportbroker techportbroker.cpp)
+add_executable(techportbroker techportbroker.cpp techportbroker_hardware.cpp techportbroker_sensors.cpp)
 target_compile_options(techportbroker PRIVATE -Wall -Wextra -Wpedantic)
 install(TARGETS techportbroker RUNTIME DESTINATION bin)
 install(FILES techportbroker.service DESTINATION lib/systemd/system)

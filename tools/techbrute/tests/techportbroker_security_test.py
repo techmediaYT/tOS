@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
-import os, pwd, socket, subprocess, sys, time
+import grp, os, pwd, socket, stat, subprocess, sys, time
 binary=os.environ.get("TECHPORTBROKER_BIN","build/techbrute/techportbroker")
 cli=os.environ.get("TECHBRUTE_BIN","build/techbrute/techbrute")
-server=subprocess.Popen([binary,"--serve"],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True)
+try: grp.getgrnam("techport")
+except KeyError: subprocess.check_call(["groupadd","--system","techport"])
+try: pwd.getpwnam("techpowerdetector")
+except KeyError: subprocess.check_call(["useradd","--system","--no-create-home","--shell","/usr/sbin/nologin","techpowerdetector"])
+subprocess.check_call(["usermod","-a","-G","techport","techpowerdetector"])
+test_env=os.environ.copy(); test_env["TECHPORTBROKER_TEST_MODE"]="1"
+server=subprocess.Popen([binary,"--serve"],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True,env=test_env)
 path="/run/techbrute/techportbroker.sock"
 try:
     for _ in range(100):
@@ -10,6 +16,9 @@ try:
         if server.poll() is not None: raise RuntimeError(server.stderr.read())
         time.sleep(.05)
     else: raise RuntimeError("broker socket did not appear")
+    socket_stat=os.stat(path)
+    assert stat.S_IMODE(socket_stat.st_mode)==0o660, "broker socket must be mode 0660"
+    assert socket_stat.st_gid==grp.getgrnam("techport").gr_gid, "broker socket must belong to techport group"
     def request(msg, user=None):
         def send():
             s=socket.socket(socket.AF_UNIX,socket.SOCK_SEQPACKET)
@@ -24,8 +33,6 @@ try:
     assert cli_result.returncode==0 and "STATUS CONTROL_BACKEND_UNAVAILABLE" in cli_result.stdout, "techBrute CLI did not receive broker status"
     assert request("REQUEST 1-2 RUN_SHELL").startswith("DENIED operation not allowlisted"), "arbitrary operation was not rejected"
     # tPD has a dedicated unprivileged account and may publish telemetry only.
-    try: pwd.getpwnam("techpowerdetector")
-    except KeyError: subprocess.check_call(["useradd","--system","--no-create-home","--shell","/usr/sbin/nologin","techpowerdetector"])
     assert request("REQUEST 1-2 ENABLE_PORT","techpowerdetector").startswith("DENIED only privileged"), "tPD was able to issue a privileged operation"
     assert request("EVENT 1-2 POWER_OVERCURRENT","techpowerdetector").startswith("ACK FAULT_LATCHED POWER_OVERCURRENT")
     # Exercise all additional electrical and monitoring faults on a separate port.
@@ -39,7 +46,7 @@ try:
     server.terminate()
     try: server.wait(timeout=3)
     except subprocess.TimeoutExpired: server.kill(); server.wait()
-    server=subprocess.Popen([binary,"--serve"],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True)
+    server=subprocess.Popen([binary,"--serve"],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True,env=test_env)
     restored=False
     for _ in range(100):
         if server.poll() is not None: raise RuntimeError(server.stderr.read())
@@ -56,6 +63,7 @@ try:
     assert request("REQUEST 1-2 STATUS").startswith("STATUS FAULT_LATCHED"), "latched fault disappeared from broker state"
     assert request("EVENT 1-2 POWER_OVERCURRENT").startswith("DENIED telemetry sender"), "untrusted sender injected telemetry"
     assert request("REQUEST 1-2 DISABLE_PORT").startswith("DENIED no validated hardware-control backend"), "broker pretended to control hardware"
+    print("PASS: broker socket is restricted to root:techport mode 0660.")
     print("PASS: root-only techBrute control requests and unprivileged tPD telemetry are separated by peer credentials.")
     print("PASS: operation allowlist rejects arbitrary commands.")
     print("PASS: overcurrent latches; healthy telemetry cannot clear it; enable/reset are denied.")

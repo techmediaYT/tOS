@@ -31,6 +31,7 @@
 #include <unistd.h>
 #include <linux/fs.h>
 #include <vector>
+#include "assume_risk_auth.h"
 
 namespace fs = std::filesystem;
 
@@ -285,17 +286,17 @@ static std::string broker_request_response(const std::string& port,const std::st
     char response[1024]{};const ssize_t n=recv(fd,response,sizeof(response)-1,0);close(fd);
     return n>0?std::string(response,static_cast<size_t>(n)):std::string{};
 }
-static int command_monitored(const std::vector<std::string>& args,const std::string& sourcePath,const std::string& expectedUsbId,const std::string& usbPortPath,bool testVirtualSource) {
+static int command_monitored(const std::vector<std::string>& args,const std::string& sourcePath,const std::string& expectedUsbId,const std::string& usbPortPath,bool testVirtualSource,bool assumeRisk=false) {
     const std::string usbPortToken=fs::path(usbPortPath).filename().string();
     const std::string imagePath=args.size()>=5 ? args[4] : std::string{};
     auto logMonitorEvent=[&](const std::string& message) { append_monitor_event(imagePath,message); };
-    const int powerFd=open_power_event_socket();
-    if(powerFd<0 && !testVirtualSource) {
+    const int powerFd=assumeRisk ? -1 : open_power_event_socket();
+    if(powerFd<0 && !testVirtualSource && !assumeRisk) {
         std::cerr<<"CRITICAL: techPowerDetector is unavailable or its event socket is already owned. Electrical safety telemetry is required before imaging.\n";
         return 125;
     }
     auto lastPowerHeartbeat=std::chrono::steady_clock::now();
-    if(!testVirtualSource) {
+    if(!testVirtualSource && !assumeRisk) {
         if(usbPortToken.empty()) { close(powerFd); unlink("/run/techbrute/techpowerdetector.sock"); std::cerr<<"CRITICAL: USB port identity is unavailable; techPowerDetector cannot be correlated to this source.\n"; return 125; }
         bool ready=false;
         const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
@@ -338,6 +339,14 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
             return 125;
         }
         lastPowerHeartbeat=std::chrono::steady_clock::now();
+    }
+    if(!testVirtualSource && assumeRisk) {
+        const std::string brokerStatus=broker_request_response(usbPortToken,"STATUS");
+        if(brokerStatus.rfind("STATUS SAFE",0)!=0) {
+            std::cerr<<"CRITICAL: techPortBroker independently refused unsafe/unverified port state. The override cannot bypass broker hardware interlocks.\n";
+            return 125;
+        }
+        std::cerr<<"EXTREME RISK OVERRIDE: techBrute telemetry, heartbeat, kernel-fault, disconnect, and identity stops are disabled; broker hardware interlocks remain active.\n";
     }
     pid_t pid=fork();
     if(pid<0) { if(powerFd>=0) { close(powerFd); unlink("/run/techbrute/techpowerdetector.sock"); } return 127; }
@@ -384,6 +393,7 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
             return childStatus;
         }
         if(done<0 && errno!=EINTR) { if(kmsgFd>=0) close(kmsgFd); if(powerFd>=0) { close(powerFd); unlink("/run/techbrute/techpowerdetector.sock"); } return 128; }
+        if(!assumeRisk) {
         if(powerFd>=0) {
             pollfd pfd{powerFd,POLLIN,0};
             if(poll(&pfd,1,0)>0 && (pfd.revents&POLLIN)) {
@@ -453,6 +463,7 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
             if(probeStatus!=0)
                 return stopForDeviceFailure("DEVICE MAY HAVE FAILED — DEVICE NOT RESPONDING. The block node exists, but a bounded storage-control request failed or timed out; permanent failure is not yet confirmed.");
             nextBlockProbe=now+std::chrono::seconds(5);
+        }
         }
         usleep(100000);
     }
@@ -554,7 +565,7 @@ static std::string findmnt_source(const fs::path& path) {
     return trim(lines.front());
 }
 static void verify_destination_not_original_source(const std::string& image,const fs::path& destination,
-                                                 const std::vector<Device>& inventory) {
+                                                 const std::vector<Device>& inventory,bool assumeRisk=false) {
     fs::path identity=image;
     identity += ".techbrute-source";
     if(!fs::is_regular_file(identity))
@@ -589,13 +600,15 @@ static void verify_destination_not_original_source(const std::string& image,cons
     if(same)
         throw std::runtime_error("REFUSED: recovery destination resolves to the original source device");
     auto health=smart_health(physical.path);
-    if(health && !*health)
+    if(health && !*health && !assumeRisk)
         throw std::runtime_error("destination SMART health check failed; recovery refused");
+    if(health && !*health && assumeRisk)
+        std::cerr<<"EXTREME RISK OVERRIDE: extraction destination SMART health is failing.\\n";
     if(!health)
         std::cerr<<"WARNING: destination SMART health is unknown.\\n";
 }
 
-static int rescue(const std::string& sourcePath,const std::string& imagePath,bool resumeExisting=false) {
+static int rescue(const std::string& sourcePath,const std::string& imagePath,bool resumeExisting=false,bool assumeRisk=false) {
     if(geteuid()!=0) throw std::runtime_error("imaging requires root; run from trusted tOS Live/tOSERK");
     if(!exists_cmd("ddrescue")) throw std::runtime_error("GNU ddrescue is required (package: gddrescue)");
     auto ds=devices(); const auto& src=find_device(ds,sourcePath);
@@ -614,6 +627,7 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
     if(resumeExisting) {
         if(!fs::is_regular_file(out) || !fs::is_regular_file(map) || !fs::is_regular_file(identity))
             throw std::runtime_error("resume requires the existing image, ddrescue mapfile, and .techbrute-source identity record");
+        if(!assumeRisk) {
         std::map<std::string,std::string> saved;
         std::ifstream meta(identity); std::string line;
         while(std::getline(meta,line)) { auto pos=line.find('='); if(pos!=std::string::npos) saved[line.substr(0,pos)]=line.substr(pos+1); }
@@ -638,9 +652,21 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
         if(!same("size",physical.size) || !stableIdentityMatches)
             throw std::runtime_error("REFUSED: source identity does not match the device recorded when this image was created");
         std::cout<<"Verified source identity against saved image metadata. Resuming existing ddrescue map.\\n";
+        } else {
+            std::cerr<<"EXTREME RISK OVERRIDE: USB and stable source-identity comparisons are disabled for this resume.\\n";
+        }
     } else {
-        if(fs::exists(out) || fs::exists(map) || fs::exists(identity))
-            throw std::runtime_error("refusing to overwrite an existing image, mapfile, or source identity record");
+        if(fs::exists(out) || fs::exists(map) || fs::exists(identity)) {
+            if(!assumeRisk) throw std::runtime_error("refusing to overwrite an existing image, mapfile, or source identity record");
+            std::cerr<<"EXTREME RISK OVERRIDE: deleting existing image, mapfile, and source identity before starting a new acquisition.\\n";
+            std::error_code removeError;
+            for(const auto& existing:{out,map,identity}) {
+                removeError.clear();
+                if(fs::exists(existing) && !fs::remove(existing,removeError))
+                    throw std::runtime_error("cannot replace existing output: "+existing.string());
+                if(removeError) throw std::runtime_error("cannot replace existing output: "+removeError.message());
+            }
+        }
     }
     struct stat ss{}, ps{};
     if(stat(src.path.c_str(),&ss)!=0 || stat(parent.c_str(),&ps)!=0) throw std::runtime_error("cannot stat source or destination");
@@ -660,24 +686,33 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
         if(srcRoot==dstRoot) throw std::runtime_error("REFUSED: source and destination resolve to the same physical disk");
         for(const auto& d:ds) {
             if(d.type!="disk" && d.type!="part") continue;
-            if(root_disk(d,ds)==srcRoot && !d.mounts.empty())
-                throw std::runtime_error("REFUSED: source disk or one of its partitions is mounted/in use ("+d.path+"). Boot tOS Live/tOSERK and retry with the source unmounted.");
+            if(root_disk(d,ds)==srcRoot && !d.mounts.empty()) {
+                if(!assumeRisk) throw std::runtime_error("REFUSED: source disk or one of its partitions is mounted/in use ("+d.path+"). Boot tOS Live/tOSERK and retry with the source unmounted.");
+                std::cerr<<"EXTREME RISK OVERRIDE: source partition is mounted/in use: "<<d.path<<"\\n";
+            }
         }
     }
     auto dh=testVirtualSource ? std::optional<bool>{} : smart_health(physical_device(*destDev,ds).path);
     if(dh && !*dh) {
-        std::cerr<<"CRITICAL WARNING: This drive has signs of critical damage. We recommend to not save the recovered data to this drive.\n";
-        throw std::runtime_error("destination SMART health check failed; recovery refused");
+        std::cerr<<"CRITICAL WARNING: destination SMART health reports failure.\n";
+        if(!assumeRisk) throw std::runtime_error("destination SMART health check failed; recovery refused (use --assume-risk to override)");
+        std::cerr<<"EXTREME RISK OVERRIDE: continuing on failing destination storage.\n";
     }
     if(!dh) std::cerr<<"WARNING: destination SMART health is unknown. Install smartmontools and assess the drive before recovery.\n";
     std::error_code ec; auto space=fs::space(parent,ec);
     if(ec) throw std::runtime_error("cannot determine destination free space");
     unsigned long long required=0; try { required=std::stoull(src.size); } catch(...) { throw std::runtime_error("cannot determine source capacity"); }
     std::cout<<"Destination available: "<<human_size(std::to_string(space.available))<<".\n";
-    if(!resumeExisting && space.available<required) throw std::runtime_error("destination does not have enough free space for a full raw image");
-    if(resumeExisting && space.available==0) throw std::runtime_error("destination has no free space to continue imaging");
+    if(!resumeExisting && space.available<required) {
+        if(!assumeRisk) throw std::runtime_error("destination does not have enough free space for a full raw image (use --assume-risk to override)");
+        std::cerr<<"EXTREME RISK OVERRIDE: insufficient destination capacity; imaging may fail or fill the filesystem.\n";
+    }
+    if(resumeExisting && space.available==0 && !assumeRisk) throw std::runtime_error("destination has no free space to continue imaging (use --assume-risk to override)");
     auto sh=testVirtualSource ? std::optional<bool>{} : smart_health(physical_device(src,ds).path);
-    if(sh && !*sh) std::cerr<<"WARNING: source SMART health reports failure. Minimize power cycles; imaging will use a low-stress first pass.\n";
+    if(sh && !*sh) {
+        std::cerr<<"WARNING: source SMART health reports failure. Minimize power cycles.\n";
+        if(assumeRisk) std::cerr<<"EXTREME RISK OVERRIDE: proceeding despite source SMART failure.\n";
+    }
     else if(!sh) std::cerr<<"Source SMART health is unknown or unsupported.\n";
     std::cout<<"Source: "<<src.path<<" ("<<human_size(src.size)<<")\nImage: "<<out<<"\nMap: "<<map<<"\n";
     std::cout<<"This creates a disk image on a separate filesystem. It does not repair or modify the source.\n";
@@ -710,7 +745,7 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
     const Device& monitoredPhysical=testVirtualSource ? src : physical_device(src,ds);
     const std::string monitoredUsbId=usb_hardware_identity(monitoredPhysical,testVirtualSource).value();
     const std::string usbPortPath=usb_sysfs_device_path(monitoredPhysical).string();
-    int rc=command_monitored({"ddrescue","--force","--no-scrape",src.path,out.string(),map.string()},src.path,monitoredUsbId,usbPortPath,testVirtualSource);
+    int rc=command_monitored({"ddrescue","--force","--no-scrape",src.path,out.string(),map.string()},src.path,monitoredUsbId,usbPortPath,testVirtualSource,assumeRisk);
     if(rc!=0) { std::cerr<<"Initial pass stopped with status "<<rc<<". Re-run the same command to resume from the mapfile.\n"; return rc; }
     std::cout<<"Initial pass complete. The mapfile is retained for resumable follow-up.\n";
     auto after=testVirtualSource ? std::optional<bool>{} : smart_health(physical_device(src,ds).path);
@@ -718,8 +753,9 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
     std::cout<<"Run the retry phase now? It can stress failing media. Type RETRY to run three ddrescue retry passes: "; answer.clear(); std::cin>>answer;
     if(answer=="RETRY") {
         auto beforeRetry=testVirtualSource ? std::optional<bool>{} : smart_health(physical_device(src,ds).path);
-        if(beforeRetry && !*beforeRetry) { std::cerr<<"Retry cancelled: source SMART health is failing. Preserve the current image and mapfile.\n"; return 3; }
-        int rr=command_monitored({"ddrescue","-d","--force","--retry-passes=3",src.path,out.string(),map.string()},src.path,monitoredUsbId,usbPortPath,testVirtualSource);
+        if(beforeRetry && !*beforeRetry && !assumeRisk) { std::cerr<<"Retry cancelled: source SMART health is failing. Preserve the current image and mapfile. Use --assume-risk to override.\n"; return 3; }
+        if(beforeRetry && !*beforeRetry && assumeRisk) std::cerr<<"EXTREME RISK OVERRIDE: retrying despite failing source SMART health.\n";
+        int rr=command_monitored({"ddrescue","-d","--force","--retry-passes=3",src.path,out.string(),map.string()},src.path,monitoredUsbId,usbPortPath,testVirtualSource,assumeRisk);
         if(rr!=0) { std::cerr<<"Retry phase stopped with status "<<rr<<"; rerun to resume.\n"; return rr; }
     } else std::cout<<"Retry phase skipped. You can resume later with the same source, image, and mapfile.\n";
     return 0;
@@ -797,7 +833,7 @@ static int inspect_image(const std::string& image) {
     std::cout<<"This command did not modify the image.\\n";
     return 0;
 }
-static int deep_rescue(const std::string& image,const std::string& destination,bool confirmed=false,const std::optional<std::string>& logPath=std::nullopt) {
+static int deep_rescue(const std::string& image,const std::string& destination,bool confirmed=false,const std::optional<std::string>& logPath=std::nullopt,bool assumeRisk=false) {
     if(geteuid()!=0) throw std::runtime_error("deep-rescue requires root for device and mount verification");
     if(!exists_cmd("photorec")) throw std::runtime_error("PhotoRec is required (package: testdisk)");
     struct stat is{}, ds{};
@@ -807,10 +843,10 @@ static int deep_rescue(const std::string& image,const std::string& destination,b
     if(!fs::exists(dest) || !fs::is_directory(dest))
         throw std::runtime_error("recovery destination must be an existing directory");
     if(stat(dest.c_str(),&ds)!=0) throw std::runtime_error("cannot inspect recovery destination");
-    if(fs::directory_iterator(dest)!=fs::directory_iterator())
-        throw std::runtime_error("REFUSED: recovery destination must be empty; existing files will not be overwritten");
+    if(fs::directory_iterator(dest)!=fs::directory_iterator() && !assumeRisk)
+        throw std::runtime_error("REFUSED: recovery destination must be empty; existing files will not be overwritten (use --assume-risk to override)");
     auto inventory=devices();
-    verify_destination_not_original_source(image,dest,inventory);
+    verify_destination_not_original_source(image,dest,inventory,assumeRisk);
     std::cout<<"PhotoRec will scan the image read-only and write carved files into: "<<dest<<"\n";
     std::cout<<"Carved files may have generic names and may lack original paths or metadata.\n";
     if(!confirmed) {
@@ -844,7 +880,7 @@ static int filesystem_info(const std::string& image,const std::optional<std::str
 }
 static int structure_rescue(const std::string& image,const std::string& destination,
                             const std::string& mode,const std::optional<std::string>& offset,
-                            bool confirmed=false,const std::optional<std::string>& logPath=std::nullopt) {
+                            bool confirmed=false,const std::optional<std::string>& logPath=std::nullopt,bool assumeRisk=false) {
     if(geteuid()!=0) throw std::runtime_error("structure-rescue requires root for device and mount verification");
     if(!exists_cmd("tsk_recover")) throw std::runtime_error("The Sleuth Kit is required (package: sleuthkit)");
     struct stat is{}, ds{};
@@ -854,14 +890,14 @@ static int structure_rescue(const std::string& image,const std::string& destinat
     if(!fs::exists(dest) || !fs::is_directory(dest))
         throw std::runtime_error("recovery destination must be an existing directory");
     if(stat(dest.c_str(),&ds)!=0) throw std::runtime_error("cannot inspect recovery destination");
-    if(fs::directory_iterator(dest)!=fs::directory_iterator())
-        throw std::runtime_error("REFUSED: recovery destination must be empty; existing files will not be overwritten");
+    if(fs::directory_iterator(dest)!=fs::directory_iterator() && !assumeRisk)
+        throw std::runtime_error("REFUSED: recovery destination must be empty; existing files will not be overwritten (use --assume-risk to override)");
     if(mode!="deleted" && mode!="allocated" && mode!="all")
         throw std::runtime_error("mode must be deleted, allocated, or all");
     if(offset && (offset->empty() || !std::all_of(offset->begin(),offset->end(),[](unsigned char x){return std::isdigit(x); })))
         throw std::runtime_error("partition offset must be a non-negative sector number");
     auto inventory=devices();
-    verify_destination_not_original_source(image,dest,inventory);
+    verify_destination_not_original_source(image,dest,inventory,assumeRisk);
     std::vector<std::string> args={"tsk_recover"};
     if(mode=="allocated") args.push_back("-a");
     else if(mode=="all") args.push_back("-e");
@@ -897,7 +933,7 @@ static RecoveryMapSummary summarize_mapfile(const fs::path& map) {
     }
     return result;
 }
-static int run_full_recovery_methods(const std::string& image,const fs::path& session) {
+static int run_full_recovery_methods(const std::string& image,const fs::path& session,bool assumeRisk=false) {
     struct Part { unsigned long long start=0,length=0; std::string description; };
     std::vector<Part> parts;
     if(exists_cmd("mmls")) {
@@ -918,7 +954,7 @@ static int run_full_recovery_methods(const std::string& image,const fs::path& se
         if(ec) { methodFailure=true; summary<<label<<": FAILED to create destination: "<<ec.message()<<"\n"; return; }
         const fs::path log=logs/(label+".log");
         int rc=2;
-        try { rc=structure_rescue(image,dest.string(),mode,offset,true,log.string()); }
+        try { rc=structure_rescue(image,dest.string(),mode,offset,true,log.string(),assumeRisk); }
         catch(const std::exception& e) { summary<<label<<": FAILED: "<<e.what()<<"\n"; methodFailure=true; return; }
         summary<<label<<": "<<(rc==0?"COMPLETED":"FAILED")<<" (exit "<<rc<<"), log="<<log<<"\n";
         if(rc!=0) methodFailure=true;
@@ -943,7 +979,7 @@ static int run_full_recovery_methods(const std::string& image,const fs::path& se
     if(ec) { methodFailure=true; summary<<"PhotoRec: FAILED to create destination: "<<ec.message()<<"\n"; }
     else {
         const fs::path log=logs/"PhotoRec.log"; int rc=2;
-        try { rc=deep_rescue(image,deep.string(),true,log.string()); }
+        try { rc=deep_rescue(image,deep.string(),true,log.string(),assumeRisk); }
         catch(const std::exception& e) { summary<<"PhotoRec: FAILED: "<<e.what()<<"\n"; methodFailure=true; rc=2; }
         if(rc==0) summary<<"PhotoRec: COMPLETED, log="<<log<<"\n";
         else { summary<<"PhotoRec: FAILED (exit "<<rc<<"), log="<<log<<"\n"; methodFailure=true; }
@@ -1089,7 +1125,7 @@ static int report_device(const std::string& sourcePath,const std::optional<std::
     return 0;
 }
 
-static int prepare_session(const std::string& sourcePath,const std::string& recoveryRoot) {
+static int prepare_session(const std::string& sourcePath,const std::string& recoveryRoot,bool assumeRisk=false) {
     if(geteuid()!=0) throw std::runtime_error("session preparation requires root so device identities and destination health can be verified");
     auto ds=devices();
     const auto& source=find_device(ds,sourcePath);
@@ -1103,12 +1139,16 @@ static int prepare_session(const std::string& sourcePath,const std::string& reco
     if(root_disk(destination,ds)==physical.majmin)
         throw std::runtime_error("REFUSED: /recovery is on the source physical disk");
     auto health=smart_health(physical_device(destination,ds).path);
-    if(health && !*health)
-        throw std::runtime_error("recovery destination SMART health failed; do not save recovered data there");
+    if(health && !*health) {
+        if(!assumeRisk) throw std::runtime_error("recovery destination SMART health failed; do not save recovered data there (use --assume-risk to override)");
+        std::cerr<<"EXTREME RISK OVERRIDE: recovery destination SMART health is failing.\n";
+    }
     if(!health) std::cerr<<"WARNING: recovery destination SMART health is unknown.\\n";
     for(const auto& d:ds) {
-        if((d.type=="disk" || d.type=="part") && root_disk(d,ds)==physical.majmin && !d.mounts.empty())
-            throw std::runtime_error("REFUSED: source disk or a partition is mounted/in use ("+d.path+"). Boot tOS Live/tOSERK and retry.");
+        if((d.type=="disk" || d.type=="part") && root_disk(d,ds)==physical.majmin && !d.mounts.empty()) {
+            if(!assumeRisk) throw std::runtime_error("REFUSED: source disk or a partition is mounted/in use ("+d.path+"). Boot tOS Live/tOSERK and retry (or use --assume-risk).");
+            std::cerr<<"EXTREME RISK OVERRIDE: source partition is mounted/in use: "<<d.path<<"\n";
+        }
     }
     std::time_t now=std::time(nullptr); std::tm local{};
     if(!localtime_r(&now,&local)) throw std::runtime_error("cannot determine local date");
@@ -1121,8 +1161,12 @@ static int prepare_session(const std::string& sourcePath,const std::string& reco
     fs::create_directories(session/"Reports",ec); if(ec) throw std::runtime_error("cannot create Reports directory: "+ec.message());
     std::cout<<"Recovery session prepared: "<<session<<"\n";
     for(const auto& reportPath:{session/"Reports"/"DeviceReport.txt",session/"Reports"/"PartitionMap.txt",session/"Logs"/"Detection.txt"}) {
-        if(fs::exists(reportPath))
-            throw std::runtime_error("refusing to overwrite existing session report: "+reportPath.string()+"; choose a fresh dated session root or archive the previous session");
+        if(fs::exists(reportPath)) {
+            if(!assumeRisk) throw std::runtime_error("refusing to overwrite existing session report: "+reportPath.string()+"; choose a fresh dated session root or archive the previous session");
+            std::error_code removeError;
+            if(!fs::remove(reportPath,removeError) || removeError) throw std::runtime_error("cannot replace existing session report: "+reportPath.string());
+            std::cerr<<"EXTREME RISK OVERRIDE: replaced existing session report "<<reportPath<<"\\n";
+        }
     }
     std::ofstream deviceReport(session/"Reports"/"DeviceReport.txt");
     if(!deviceReport) throw std::runtime_error("cannot create DeviceReport.txt");
@@ -1191,7 +1235,7 @@ static const Device& choose_source(const std::vector<Device>& ds) {
         throw std::runtime_error("device selection cancelled or invalid");
     return *choices[n-1];
 }
-static int recover_automatic(const std::string& sourcePath,const std::string& root);
+static int recover_automatic(const std::string& sourcePath,const std::string& root,bool assumeRisk=false);
 
 static int interactive() {
     auto ds=devices();
@@ -1209,24 +1253,24 @@ static int interactive() {
     if(root.empty()) root="/recovery";
     return recover_automatic(src.path,root);
 }
-static int recover_automatic(const std::string& sourcePath,const std::string& root) {
+static int recover_automatic(const std::string& sourcePath,const std::string& root,bool assumeRisk) {
     auto ds=devices();
     const auto& src=find_device(ds,sourcePath);
     if(src.type!="disk") throw std::runtime_error("recover currently expects a whole physical disk; use scan for partition-level diagnostics");
-    int prep=prepare_session(src.path,root);
+    int prep=prepare_session(src.path,root,assumeRisk);
     if(prep!=0) return prep;
     std::time_t now=std::time(nullptr); std::tm local{};
     if(!localtime_r(&now,&local)) throw std::runtime_error("cannot determine local date");
     char date[16]{}; std::strftime(date,sizeof(date),"%Y-%m-%d",&local);
     fs::path image=fs::path(root)/"techBrute"/date/"dev"/src.name/"Images"/(src.name+".img");
-    int imageStatus=rescue(src.path,image.string());
+    int imageStatus=rescue(src.path,image.string(),false,assumeRisk);
     if(imageStatus!=0) return imageStatus;
     fs::path session=image.parent_path().parent_path();
     fs::path partitionReport=session/"Reports"/"ImagePartitionMap.txt";
     std::cout<<"Imaging completed. Discovering partition offsets from the image...\n";
     int mapStatus=discover_image_partitions(image.string(),partitionReport.string());
     if(mapStatus!=0) std::cerr<<"Partition discovery did not identify a supported partition table; attempting whole-image recovery methods.\n";
-    const int recoveryStatus=run_full_recovery_methods(image.string(),session);
+    const int recoveryStatus=run_full_recovery_methods(image.string(),session,assumeRisk);
     return recoveryStatus!=0 ? recoveryStatus : mapStatus;
 }
 static int launch_gui() {
@@ -1261,7 +1305,7 @@ static int port_request(const std::string& port,const std::string& operation) {
 }
 static void usage() {
     std::cout<<"techBrute — automatic storage detection and data recovery\n\n"
-      <<"Usage:\n  sudo techBrute                 (auto-detect and interactive workflow)\n  sudo techBrute recover [/dev/sdX] [recovery-root]\n  sudo techBrute scan [/dev/sdX]\n  sudo techBrute resume /dev/sdX /path/disk.img\n  techbrute status /path/disk.img\n  techbrute partition-map /path/disk.img [report.txt]\n  sudo techBrute -g              (full graphical interface)\n  techbrute inventory\n  techbrute device-state /dev/sdX [expected-VID:PID]\n  sudo techbrute port-request 1-2 STATUS|DISABLE_PORT|ENABLE_PORT|RESET_PORT|REENUMERATE\n  techbrute health /dev/sdX\n  techbrute report /dev/sdX [report.txt]\n  sudo techbrute prepare-session /dev/sdX /recovery\n"
+      <<"Usage:\n  sudo techBrute                 (auto-detect and interactive workflow)\n  sudo techBrute recover [/dev/sdX] [recovery-root] [--assume-risk]\n  sudo techBrute scan [/dev/sdX]\n  sudo techBrute resume /dev/sdX /path/disk.img\n  techbrute status /path/disk.img\n  techbrute partition-map /path/disk.img [report.txt]\n  sudo techBrute -g              (full graphical interface)\n  techbrute inventory\n  techbrute device-state /dev/sdX [expected-VID:PID]\n  sudo techbrute port-request 1-2 STATUS|DISABLE_PORT|ENABLE_PORT|RESET_PORT|REENUMERATE\n  techbrute health /dev/sdX\n  techbrute report /dev/sdX [report.txt]\n  sudo techbrute prepare-session /dev/sdX /recovery\n"
       <<"  techbrute rescue-image /dev/sdX /path/on/other-drive/disk.img\n"
       <<"  techbrute filesystem-info /path/disk.img [partition-start-sector]\n"
       <<"  sudo techbrute structure-rescue /path/disk.img /mnt/healthy/recovered [deleted|allocated|all] [partition-start-sector]\n"
@@ -1285,9 +1329,13 @@ int main(int argc,char** argv) {
         if(cmd=="device-state") throw std::runtime_error("usage: techbrute device-state /dev/sdX [expected-VID:PID]");
         if(cmd=="scan" && argc==2) { auto ds=devices(); const auto& src=choose_source(ds); return report_device(src.path,std::nullopt); }
         if(cmd=="scan" && argc==3) return report_device(argv[2],std::nullopt);
-        if(cmd=="recover" && argc<=4) {
-            if(argc==2) { auto ds=devices(); const auto& src=choose_source(ds); return recover_automatic(src.path,argc==4?argv[3]:"/recovery"); }
-            return recover_automatic(argv[2],argc==4?argv[3]:"/recovery");
+        if(cmd=="recover") {
+            bool assumeRisk=false; std::vector<std::string> positional;
+            for(int i=2;i<argc;++i) { if(std::string(argv[i])=="--assume-risk") assumeRisk=true; else positional.emplace_back(argv[i]); }
+            if(positional.size()>2) throw std::runtime_error("usage: sudo techBrute recover [/dev/sdX] [recovery-root] [--assume-risk]");
+            if(assumeRisk && !techbrute::authorize_assume_risk()) return 77;
+            if(positional.empty()) { auto ds=devices(); const auto& src=choose_source(ds); return recover_automatic(src.path,"/recovery",assumeRisk); }
+            return recover_automatic(positional[0],positional.size()==2?positional[1]:"/recovery",assumeRisk);
         }
         if(cmd=="resume" && argc==4) return rescue(argv[2],argv[3],true);
         if(cmd=="resume") throw std::runtime_error("usage: sudo techbrute resume /dev/sdX /recovery/path/disk.img (requires the matching .map and .techbrute-source files)");

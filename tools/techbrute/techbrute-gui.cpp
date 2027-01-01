@@ -10,6 +10,10 @@
 #include <QLabel>
 #include <QMainWindow>
 #include <QMessageBox>
+#include <QInputDialog>
+#include <QLineEdit>
+#include <pwd.h>
+#include <unistd.h>
 #include <QProcess>
 #include <QProgressBar>
 #include <QPushButton>
@@ -307,7 +311,7 @@ private:
                                         "color:#a8e5c1;font-weight:650;padding:9px 13px;background:rgba(85,190,130,25);border-radius:12px;");
         progress_->setVisible(busy);
     }
-    void runCommand(const QStringList &args, const QString &mode) {
+    void runCommand(const QStringList &args, const QString &mode, QByteArray initialInput = {}) {
         if (active_) { QMessageBox::warning(this,"Operation in progress","Wait for the current techBrute operation to finish."); return; }
         const QString exe = executable();
         if (exe.isEmpty()) { QMessageBox::critical(this,"techBrute engine missing","Install the techbrute CLI beside this GUI or in PATH. The GUI intentionally uses the same native recovery engine."); return; }
@@ -380,8 +384,8 @@ private:
         setBusy(true, {});
         active_->start();
         if (mode == "recovery") {
-            connect(active_, &QProcess::started, this, [this] {
-                // The CLI's own RECOVER confirmation remains authoritative.
+            connect(active_, &QProcess::started, this, [this, initialInput] {
+                if (!initialInput.isEmpty()) active_->write(initialInput);
                 active_->write("RECOVER\n");
             });
         }
@@ -452,9 +456,36 @@ private slots:
             QString("Source: %1\nRecovery root: %2\n\nThe source must remain untouched. techBrute will verify that the destination is on another physical disk and has sufficient free space. Do not disconnect either drive during imaging.\n\nContinue to the engine's final RECOVER confirmation?").arg(dev,root),
             QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
         if (confirm != QMessageBox::Yes) return;
+        QByteArray initialInput;
+        const auto riskChoice = QMessageBox::warning(this,"Extreme-risk override",
+            "Enable --assume-risk? This can cause permanent data loss, overwrite or corrupt data, and continue despite failing storage/hardware warnings.\n\nYou must enter the exact phrase, your account password, and root's password if a separate usable root password exists. Same-physical-device source/destination remains forbidden.",
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+        QStringList arguments{"recover",dev,root};
+        if (riskChoice == QMessageBox::Yes) {
+            const QString requiredPhrase = "I understand the risks of this operation";
+            bool ok = false;
+            const QString phrase = QInputDialog::getText(this,"Confirm extreme risk","Type exactly: " + requiredPhrase,QLineEdit::Normal,{},&ok);
+            if (!ok || phrase != requiredPhrase) { QMessageBox::warning(this,"Cancelled","The exact confirmation phrase was not entered."); return; }
+            const uid_t caller = getuid();
+            struct passwd *account = getpwuid(caller);
+            if (!account || !account->pw_name) { QMessageBox::critical(this,"Authentication unavailable","Cannot identify the invoking OS account."); return; }
+            QString userPassword = QInputDialog::getText(this,"Authenticate invoking account",QString("Password for %1:").arg(QString::fromLocal8Bit(account->pw_name)),QLineEdit::Password,{},&ok);
+            if (!ok) return;
+            QString rootPassword;
+            if (caller != 0) {
+                rootPassword = QInputDialog::getText(this,"Authenticate root account","Root account password:",QLineEdit::Password,{},&ok);
+                if (!ok) { userPassword.fill(QChar(0)); return; }
+            }
+            initialInput = phrase.toUtf8() + "\n" + userPassword.toUtf8() + "\n";
+            if (caller != 0) initialInput += rootPassword.toUtf8() + "\n";
+            userPassword.fill(QChar(0)); rootPassword.fill(QChar(0));
+            arguments << "--assume-risk";
+            append("EXTREME RISK OVERRIDE requested; the engine will independently verify credentials through PAM.\n");
+        }
         log_->clear();
-        append("Preparing protected recovery session for " + dev + "…\n");
-        runCommand({"recover",dev,root}, "recovery");
+        append("Preparing recovery session for " + dev + "…\n");
+        runCommand(arguments, "recovery", initialInput);
+        if (!initialInput.isEmpty()) initialInput.fill(char(0));
     }
 };
 
