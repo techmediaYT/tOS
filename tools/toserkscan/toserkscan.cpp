@@ -19,6 +19,7 @@
 #include <QByteArrayView>
 #include <cerrno>
 #include <cstring>
+#include <cstdlib>
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -364,29 +365,39 @@ QJsonObject integrityAssessment(const QString &root, const QString &publicKey) {
             ? "trusted public key, manifest, or detached signature is missing or unsafe" : inputError);
         return {{"status", "critical"}, {"recommended_mode", "emergency-recovery-diagnostics-only"}, {"checks", checks}};
     }
-    QTemporaryDir verificationDirectory;
-    if (!verificationDirectory.isValid()) {
-        add("manifest_trust", "critical", "cannot create private verification workspace");
+    char workspaceTemplate[] = "/tmp/toserkscan-verify-XXXXXX";
+    char *createdWorkspace = ::mkdtemp(workspaceTemplate);
+    if (!createdWorkspace) {
+        add("manifest_trust", "critical", QStringLiteral("cannot create private verification workspace: ") +
+            QString::fromLocal8Bit(std::strerror(errno)));
         return {{"status", "critical"}, {"recommended_mode", "emergency-recovery-diagnostics-only"}, {"checks", checks}};
     }
-    const QString workspacePath = verificationDirectory.path();
-    if (workspacePath.isEmpty()) {
-        add("manifest_trust", "critical", "temporary verification workspace has no path");
-        return {{"status", "critical"}, {"recommended_mode", "emergency-recovery-diagnostics-only"}, {"checks", checks}};
-    }
+    const QString workspacePath = QFile::decodeName(createdWorkspace);
+    struct WorkspaceCleanup {
+        QString path;
+        ~WorkspaceCleanup() { if (!path.isEmpty()) QDir(path).removeRecursively(); }
+    } workspaceCleanup{workspacePath};
     const QDir workspace(workspacePath);
     const QString keyCopy = workspace.filePath("trusted.pub");
     const QString manifestCopy = workspace.filePath("manifest.json");
     const QString signatureCopy = workspace.filePath("manifest.sig");
-    auto writeSnapshot = [](const QString &path, const QByteArray &bytes) {
+    auto writeSnapshot = [](const QString &path, const QByteArray &bytes, QString *error) {
         QFile file(path);
-        return file.open(QIODevice::WriteOnly | QIODevice::NewOnly) &&
-               file.write(bytes) == bytes.size() && file.flush();
+        if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+            if (error) *error = file.errorString();
+            return false;
+        }
+        if (file.write(bytes) != bytes.size() || !file.flush()) {
+            if (error) *error = file.errorString();
+            return false;
+        }
+        return true;
     };
-    if (!writeSnapshot(keyCopy, publicKeyBytes) ||
-        !writeSnapshot(manifestCopy, manifestBytes) ||
-        !writeSnapshot(signatureCopy, signatureBytes)) {
-        add("manifest_trust", "critical", "cannot create immutable-input verification snapshots");
+    QString snapshotError;
+    if (!writeSnapshot(keyCopy, publicKeyBytes, &snapshotError) ||
+        !writeSnapshot(manifestCopy, manifestBytes, &snapshotError) ||
+        !writeSnapshot(signatureCopy, signatureBytes, &snapshotError)) {
+        add("manifest_trust", "critical", "cannot create immutable-input verification snapshots: " + snapshotError);
         return {{"status", "critical"}, {"recommended_mode", "emergency-recovery-diagnostics-only"}, {"checks", checks}};
     }
     const auto verify = run("openssl", {"dgst", "-sha256", "-verify", keyCopy,
