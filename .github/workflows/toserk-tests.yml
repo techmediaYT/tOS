@@ -40,4 +40,4 @@ jobs:
       - name: Test signed manifest generator
         run: |
           sudo apt-get install -y jq
-          bash tools/tests/toserkscan_manifest_test.sh
+          bash tools/tests/toserkscan_manifest_test.sh build/toserkscan/toserkscan
