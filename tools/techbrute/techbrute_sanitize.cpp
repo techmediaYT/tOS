@@ -18,6 +18,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include "techbrute_partition_sanitize.h"
+#include "techbrute_desv.h"
 namespace fs=std::filesystem;
 namespace {
 struct R{int rc;std::string out;};
@@ -180,6 +181,11 @@ int sanitize(int argc,char**argv){
            <<"  - The drive may continue its firmware operation, but completion may become UNKNOWN\n"
            <<"    until communication is restored and the device status is checked.\n"
            <<"  - The system may become unbootable and its data may be permanently destroyed.\n";
+  if(bruteOnTarget) {
+   // techDESV is not user-invoked: activate it automatically on the exact
+   // emergency path where Brute itself resides on the system disk.
+   (void)techbrute_desv_auto_assess(dev.string(), "/techRecovery");
+  }
   if(bruteOnTarget)std::cerr<<"CRITICAL: techBrute itself is running from this drive. Erasing it while the\n"
                               <<"program and its supporting files are in use may corrupt the whole disk,\n"
                               <<"not merely interrupt techBrute.\n";
