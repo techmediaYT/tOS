@@ -51,8 +51,15 @@ expect_critical() {
   jq -e "$expression" <<<"$json" >/dev/null
 }
 
-"$scanner" --identify-root "$root" --public-key "$keys/release-public.pem" --json \
-  | jq -e '.integrity_status == "healthy" and .recommended_mode == "manual-maintenance"' >/dev/null
+set +e
+healthy_json="$("$scanner" --identify-root "$root" --public-key "$keys/release-public.pem" --json)"
+healthy_rc=$?
+set -e
+if [[ $healthy_rc -ne 0 ]] || ! jq -e '.integrity_status == "healthy" and .recommended_mode == "manual-maintenance"' <<<"$healthy_json" >/dev/null; then
+  printf '%s\n' "$healthy_json" >&2
+  echo "Healthy signed-manifest assessment failed (exit=$healthy_rc)." >&2
+  exit 1
+fi
 
 # Replace a signed critical payload with a symlink after signing. The scanner
 # must reject the payload without following the link or hashing its target.
