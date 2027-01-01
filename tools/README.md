@@ -38,7 +38,7 @@ sudo techBrute -g
 
 `sanitize /dev/sdX` uses controller-native NVMe/ATA/SCSI sanitize and erases the entire drive. `sanitize /dev/sdX1 --method secure-discard` targets only that partition with Linux `BLKSECDISCARD`; it refuses devices that reject secure discard and never falls back to ordinary discard or host overwrites. Partition-table metadata and neighboring partitions are outside the requested range. Secure-discard semantics depend on device firmware and are not forensic proof of every flash cell.
 
-System-drive or system-partition targets trigger a prominent warning. The system-drive path remains protected by an unconditional multi-pass prohibition; no override can enable multi-pass on the main/system drive. Any separately documented authorization flow does not make an active root filesystem safe to erase. Both operation types require typed target identity and final confirmation.
+System-drive or system-partition targets trigger a prominent warning. Bypassing the warning requires the exact phrase `I understand this will permanently erase the system drive` and PAM authentication for the invoking account (plus root when separate). This authorization does not make an active root filesystem safe to erase; the OS may crash or the kernel/device may reject the request. The system-drive `--multi-pass` path is unconditionally forbidden; no override can enable it. Both operation types require typed target identity and final confirmation.
 
 ```sh
 # Partition-only preview
