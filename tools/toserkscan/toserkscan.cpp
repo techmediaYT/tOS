@@ -369,9 +369,15 @@ QJsonObject integrityAssessment(const QString &root, const QString &publicKey) {
         add("manifest_trust", "critical", "cannot create private verification workspace");
         return {{"status", "critical"}, {"recommended_mode", "emergency-recovery-diagnostics-only"}, {"checks", checks}};
     }
-    const QString keyCopy = verificationDirectory.filePath("trusted.pub");
-    const QString manifestCopy = verificationDirectory.filePath("manifest.json");
-    const QString signatureCopy = verificationDirectory.filePath("manifest.sig");
+    const QString workspacePath = verificationDirectory.path();
+    if (workspacePath.isEmpty()) {
+        add("manifest_trust", "critical", "temporary verification workspace has no path");
+        return {{"status", "critical"}, {"recommended_mode", "emergency-recovery-diagnostics-only"}, {"checks", checks}};
+    }
+    const QDir workspace(workspacePath);
+    const QString keyCopy = workspace.filePath("trusted.pub");
+    const QString manifestCopy = workspace.filePath("manifest.json");
+    const QString signatureCopy = workspace.filePath("manifest.sig");
     auto writeSnapshot = [](const QString &path, const QByteArray &bytes) {
         QFile file(path);
         return file.open(QIODevice::WriteOnly | QIODevice::NewOnly) &&
