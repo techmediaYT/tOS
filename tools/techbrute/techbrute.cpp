@@ -1360,7 +1360,9 @@ static int ptemp_plan(int argc,char** argv) {
         const double trigger=erase-total/rate;
         std::cout<<std::fixed<<std::setprecision(2)
                  <<"PTEMP PLAN (INTERNAL tRE COPY)\nsource=internal_tRE\ndestination=/ptemp\nerk_copy=NOT_REQUIRED_EXTERNAL\nmigration_scope=COMPLETE_tRE_FILESYSTEM_TREE_ONLY\n"
-                 <<"tre_filesystem_capacity_bytes="<<treBytes<<"\nptemp_target_capacity_bytes="<<targetBytes<<"\nptemp_capacity_overhead_bytes="<<(targetBytes-treBytes)<<"\n"\n                 <<"sizing_rule=TRE_CAPACITY_PLUS_MAX_5_PERCENT_OR_64_MIB_ROUNDED_UP_TO_16_MIB\n"\n                 <<"attempts=15\nattempt_budget_seconds="<<retry<<"\n"
+                 <<"tre_filesystem_capacity_bytes="<<treBytes<<"\nptemp_target_capacity_bytes="<<targetBytes<<"\nptemp_capacity_overhead_bytes="<<(targetBytes-treBytes)<<"\n""
+                 <<"sizing_rule=TRE_CAPACITY_PLUS_MAX_5_PERCENT_OR_64_MIB_ROUNDED_UP_TO_16_MIB\n""
+                 <<"attempts=15\nattempt_budget_seconds="<<retry<<"\n"
                  <<"setup_seconds="<<setup<<"\ncopy_seconds="<<copy<<"\n"
                  <<"verification_seconds="<<verify<<"\nhandoff_seconds="<<handoff<<"\n"
                  <<"handoff_lead_seconds=15.00\npreparation_margin_seconds=30.00\n"
@@ -1371,7 +1373,8 @@ static int ptemp_plan(int argc,char** argv) {
         return 0;
     } catch(const std::exception& e) { std::cerr<<"techBrute ptemp-plan: "<<e.what()<<"\n"; return 2; }
 }
-\nint main(int argc,char** argv) {
+
+int main(int argc,char** argv) {
     try {
         if(argc<2) return interactive();
         std::string cmd=argv[1];
