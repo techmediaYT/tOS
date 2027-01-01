@@ -162,8 +162,14 @@ class ToserkscanTests(unittest.TestCase):
     @patch("tools.toserkscan.subprocess.run")
     def test_v2_missing_required_critical_file_entry_is_critical(self, run):
         run.side_effect = self.verify_ok
-        (self.root / "protected").mkdir()
-        self.write_v2_manifest([])
+        payload = self.root / "protected/other.bin"
+        payload.parent.mkdir()
+        payload.write_bytes(b"other")
+        self.write_v2_manifest([{
+            "path": "protected/other.bin",
+            "sha256": hashlib.sha256(b"other").hexdigest(),
+            "critical": False,
+        }])
         result = assess(self.root, self.key)
         self.assertEqual(result.status, "critical")
         self.assertTrue(any("required critical system file" in c.detail for c in result.checks))
