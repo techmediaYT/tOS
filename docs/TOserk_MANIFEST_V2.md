@@ -51,6 +51,23 @@ The example hashes are placeholders and must be replaced with actual SHA-256 dig
 - Format 1 remains parseable for transition, but the scanner reports it as **degraded** because it cannot detect unexpected files.
 - A healthy result means only that the supplied format 2 manifest and its declared inventory passed. It is not a malware-free guarantee and must not alone authorize destructive repair or network unlock.
 
-## Signing
+## Generating and signing
 
-The release pipeline must generate the manifest from a controlled build output, review the inventory and mutable-path allowlist, sign it using a release private key held outside the repository/build artifact, and distribute the detached signature. The corresponding public key must be embedded in the independently verified tOSERK image. Do not put private signing keys in this repository or in the installed target system.
+The repository includes `tools/toserkscan-manifest`, a Bash release helper. It requires Bash, OpenSSL, jq, GNU find/coreutils, and sha256sum. Example (replace the paths with the actual staged release tree and independently provisioned key pair):
+
+```bash
+chmod 600 /secure/offline/tos-release-private.pem
+tools/toserkscan-manifest \
+  --root /srv/build/tos-root \
+  --private-key /secure/offline/tos-release-private.pem \
+  --public-key /secure/provisioned/tos-release-public.pem \
+  --output-manifest /srv/release/integrity.manifest.json \
+  --inventory-root usr/bin \
+  --inventory-root usr/lib/tos \
+  --critical usr/bin/techconfig \
+  --critical usr/lib/tos/techBoot
+```
+
+Add narrowly scoped `--mutable RELATIVE_FILE` arguments only for files that genuinely must change at runtime. The generator rejects symlinks, special files, overlapping inventory roots, missing critical files, mutable/critical overlap, key mismatch, unsafe output placement, and private keys with group/other permissions. It refuses to overwrite an existing manifest or signature. Review the generated manifest before release; the tool cannot decide whether the selected inventory roots cover every security-critical OS component.
+
+The release pipeline must generate the manifest from a controlled build output, review the inventory and mutable-path allowlist, sign it using a release private key held outside the repository/build artifact, and distribute the detached signature. The corresponding public key must be embedded in the independently verified tOSERK image. Do not put private signing keys in this repository or in the installed target system. The generator is a release helper, not a substitute for reproducible builds, code review, key custody, key rotation/revocation, or boot-chain verification.
