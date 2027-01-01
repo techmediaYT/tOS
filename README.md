@@ -56,6 +56,35 @@ sudo techBrute -g
 
 ## Commands
 
+```bash
+# Device inventory and health
+techBrute inventory
+techBrute health /dev/sdX
+techBrute device-state /dev/sdX [expected-VID:PID]
+
+# Whole-drive sanitize: preview first; --execute is destructive
+sudo techBrute sanitize /dev/sdX --method auto --dry-run
+sudo techBrute sanitize /dev/sdX --method auto --execute
+
+# Partition secure-discard: preview first; --execute is destructive
+sudo techBrute sanitize /dev/sdX1 --method secure-discard --dry-run
+sudo techBrute sanitize /dev/sdX1 --method secure-discard --execute
+
+# Port broker status (physical actions remain hardware/backend dependent)
+sudo techBrute port-request 1-2 STATUS
+
+# Image a failing source disk to a different physical disk
+sudo techBrute rescue-image /dev/sdX /path/on/a/different-drive/disk.img
+techBrute inspect-image /path/disk.img
+sudo techBrute filesystem-info /path/disk.img
+sudo techBrute filesystem-info /path/disk.img PARTITION_START_SECTOR
+
+# Recover files into an empty destination on a different physical disk
+sudo techBrute structure-rescue /path/disk.img /mnt/healthy-empty-drive/recovered deleted PARTITION_START_SECTOR
+sudo techBrute deep-rescue /path/disk.img /mnt/healthy-empty-drive/carved
+```
+
+
 
 
 ### Electrical fault monitoring — techPowerDetector
