@@ -1,0 +1,229 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+
+usage() {
+  cat <<'EOF'
+Usage:
+  tools/toserkscan-manifest --root DIR --private-key PEM --public-key PEM \
+    --output-manifest FILE --inventory-root REL --critical REL [options]
+
+Options (repeatable):
+  --inventory-root REL  Protected directory relative to --root (required)
+  --critical REL        Required critical file relative to --root (required)
+  --mutable REL         Exact existing mutable file; excluded from hashing
+  --help                Show this help
+
+Writes FILE and FILE.sig. Both output files and both key files must be
+outside the candidate root. The private key is never copied.
+EOF
+}
+
+root=""
+private_key=""
+public_key=""
+output=""
+inventory_roots=()
+critical_paths=()
+mutable_paths=()
+
+while (($#)); do
+  case "$1" in
+    --root|--private-key|--public-key|--output-manifest|--inventory-root|--critical|--mutable)
+      (($# >= 2)) || { echo "Missing value for $1" >&2; exit 2; }
+      option="$1"; value="$2"; shift 2
+      case "$option" in
+        --root) root="$value" ;;
+        --private-key) private_key="$value" ;;
+        --public-key) public_key="$value" ;;
+        --output-manifest) output="$value" ;;
+        --inventory-root) inventory_roots+=("$value") ;;
+        --critical) critical_paths+=("$value") ;;
+        --mutable) mutable_paths+=("$value") ;;
+      esac
+      ;;
+    --help|-h) usage; exit 0 ;;
+    *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
+  esac
+done
+
+if [[ -z "$root" || -z "$private_key" || -z "$public_key" || -z "$output" ||
+      ${#inventory_roots[@]} -eq 0 || ${#critical_paths[@]} -eq 0 ]]; then
+  usage >&2
+  exit 2
+fi
+
+for command_name in openssl jq sha256sum find sort realpath awk stat; do
+  command -v "$command_name" >/dev/null 2>&1 || {
+    echo "Required command unavailable: $command_name" >&2
+    exit 2
+  }
+done
+
+[[ -d "$root" && ! -L "$root" ]] || { echo "Candidate root must be a real directory" >&2; exit 2; }
+root="$(realpath -e "$root")"
+[[ -f "$private_key" && ! -L "$private_key" ]] || { echo "Private key must be a regular non-symlink file" >&2; exit 2; }
+[[ -f "$public_key" && ! -L "$public_key" ]] || { echo "Public key must be a regular non-symlink file" >&2; exit 2; }
+private_key="$(realpath -e "$private_key")"
+public_key="$(realpath -e "$public_key")"
+private_mode="$(stat -c '%a' "$private_key")"
+(( (8#$private_mode & 077) == 0 )) || {
+  echo "Private key permissions are too broad; require owner-only access (for example chmod 600)" >&2
+  exit 2
+}
+output="$(realpath -m "$output")"
+signature="$output.sig"
+
+outside_root() {
+  local candidate="$1"
+  [[ "$candidate" != "$root" && "$candidate" != "$root/"* ]]
+}
+outside_root "$private_key" || { echo "Private key must be outside candidate root" >&2; exit 2; }
+outside_root "$public_key" || { echo "Public key must be outside candidate root" >&2; exit 2; }
+outside_root "$output" || { echo "Manifest output must be outside candidate root" >&2; exit 2; }
+outside_root "$signature" || { echo "Signature output must be outside candidate root" >&2; exit 2; }
+
+output_dir="$(dirname "$output")"
+mkdir -p "$output_dir"
+output_dir="$(realpath -e "$output_dir")"
+output="$output_dir/$(basename "$output")"
+signature="$output.sig"
+outside_root "$output" || { echo "Resolved manifest output must be outside candidate root" >&2; exit 2; }
+outside_root "$signature" || { echo "Resolved signature output must be outside candidate root" >&2; exit 2; }
+
+[[ ! -e "$output" && ! -L "$output" && ! -e "$signature" && ! -L "$signature" ]] || {
+  echo "Refusing to overwrite an existing manifest or signature" >&2
+  exit 2
+}
+tmpdir="$(mktemp -d "$output_dir/.toserkscan.XXXXXXXX")"
+cleanup() { rm -rf -- "$tmpdir"; }
+trap cleanup EXIT
+
+# Confirm the supplied public key is exactly the public half of the signing key.
+openssl pkey -in "$private_key" -pubout -out "$tmpdir/derived.pub" >/dev/null 2>&1
+openssl pkey -pubin -in "$public_key" -outform DER -out "$tmpdir/trusted.der"
+openssl pkey -pubin -in "$tmpdir/derived.pub" -outform DER -out "$tmpdir/derived.der"
+cmp -s "$tmpdir/trusted.der" "$tmpdir/derived.der" || {
+  echo "Private key does not match the supplied trusted public key" >&2
+  exit 2
+}
+
+validate_rel() {
+  local value="$1" part
+  [[ -n "$value" && "$value" != /* && "$value" != *\\* && "$value" != *//* ]] || return 1
+  IFS='/' read -r -a pieces <<< "$value"
+  for part in "${pieces[@]}"; do
+    [[ -n "$part" && "$part" != "." && "$part" != ".." ]] || return 1
+  done
+  [[ "$value" != *$'\n'* && "$value" != *$'\r'* ]]
+}
+
+safe_path_components() {
+  local current="$root" part
+  IFS='/' read -r -a pieces <<< "$1"
+  for part in "${pieces[@]}"; do
+    current="$current/$part"
+    [[ ! -L "$current" ]] || return 1
+  done
+}
+
+declare -A roots_seen=()
+for rel in "${inventory_roots[@]}"; do
+  validate_rel "$rel" || { echo "Invalid inventory root: $rel" >&2; exit 2; }
+  [[ -z "${roots_seen[$rel]+x}" ]] || { echo "Duplicate inventory root: $rel" >&2; exit 2; }
+  roots_seen["$rel"]=1
+  safe_path_components "$rel" || { echo "Symlink in inventory root path: $rel" >&2; exit 2; }
+  [[ -d "$root/$rel" ]] || { echo "Missing inventory root: $rel" >&2; exit 2; }
+done
+for a in "${inventory_roots[@]}"; do
+  for b in "${inventory_roots[@]}"; do
+    [[ "$a" == "$b" ]] && continue
+    [[ "$a" != "$b/"* && "$b" != "$a/"* ]] || {
+      echo "Inventory roots overlap: $a and $b" >&2; exit 2;
+    }
+  done
+done
+
+declare -A critical_seen=()
+for rel in "${critical_paths[@]}"; do
+  validate_rel "$rel" || { echo "Invalid critical path: $rel" >&2; exit 2; }
+  [[ -z "${critical_seen[$rel]+x}" ]] || { echo "Duplicate critical path: $rel" >&2; exit 2; }
+  critical_seen["$rel"]=1
+  contained=0
+  for inv in "${inventory_roots[@]}"; do
+    [[ "$rel" == "$inv/"* ]] && contained=1
+  done
+  ((contained)) || { echo "Critical path is outside inventory roots: $rel" >&2; exit 2; }
+done
+
+declare -A mutable_seen=()
+for rel in "${mutable_paths[@]}"; do
+  validate_rel "$rel" || { echo "Invalid mutable path: $rel" >&2; exit 2; }
+  [[ -z "${mutable_seen[$rel]+x}" ]] || { echo "Duplicate mutable path: $rel" >&2; exit 2; }
+  [[ -z "${critical_seen[$rel]+x}" ]] || { echo "A critical path cannot be mutable: $rel" >&2; exit 2; }
+  mutable_seen["$rel"]=1
+  contained=0
+  for inv in "${inventory_roots[@]}"; do
+    [[ "$rel" == "$inv/"* ]] && contained=1
+  done
+  ((contained)) || { echo "Mutable path is outside inventory roots: $rel" >&2; exit 2; }
+  safe_path_components "$rel" || { echo "Symlink in mutable path: $rel" >&2; exit 2; }
+  [[ -f "$root/$rel" && ! -L "$root/$rel" ]] || { echo "Mutable path must be an existing regular file: $rel" >&2; exit 2; }
+done
+
+files_json='[]'
+for inv in "${inventory_roots[@]}"; do
+  base="$root/$inv"
+  if find -P "$base" -type l -print -quit | grep -q .; then
+    echo "Symlink found inside inventory root: $inv" >&2; exit 2
+  fi
+  if find -P "$base" ! -type f ! -type d -print -quit | grep -q .; then
+    echo "Special filesystem object found inside inventory root: $inv" >&2; exit 2
+  fi
+  while IFS= read -r -d '' file; do
+    rel="${file#"$root"/}"
+    [[ "$rel" != *$'\n'* && "$rel" != *$'\r'* ]] || {
+      echo "Unsupported newline in protected file path" >&2; exit 2;
+    }
+    [[ -n "${mutable_seen[$rel]+x}" ]] && continue
+    digest="$(sha256sum -- "$file" | awk '{print $1}')"
+    [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || { echo "Could not hash $rel" >&2; exit 2; }
+    is_critical=false
+    [[ -n "${critical_seen[$rel]+x}" ]] && is_critical=true
+    files_json="$(jq -c --arg path "$rel" --arg sha "$digest" --argjson critical "$is_critical" \
+      '. + [{path:$path,sha256:$sha,critical:$critical}]' <<< "$files_json")"
+  done < <(find -P "$base" -type f -print0 | sort -z)
+done
+
+(("${#files_json}" > 2)) || { echo "Protected inventory contains no hashable files" >&2; exit 2; }
+for rel in "${critical_paths[@]}"; do
+  [[ "$(jq -r --arg path "$rel" '[.[] | select(.path == $path)] | length' <<< "$files_json")" -eq 1 ]] || {
+    echo "Critical path is missing or mutable: $rel" >&2; exit 2;
+  }
+done
+
+array_to_json() {
+  local -n values="$1"
+  if (("${#values[@]}" == 0)); then
+    printf '[]'
+  else
+    printf '%s\n' "${values[@]}" | jq -Rsc 'split("\n")[:-1]'
+  fi
+}
+roots_json="$(array_to_json inventory_roots)"
+critical_json="$(array_to_json critical_paths)"
+mutable_json="$(array_to_json mutable_paths)"
+jq -S -n --argjson roots "$roots_json" --argjson critical "$critical_json" \
+  --argjson mutable "$mutable_json" --argjson files "$files_json" \
+  '{format:2,inventory_roots:$roots,critical_paths:$critical,mutable_paths:$mutable,files:$files}' \
+  > "$tmpdir/manifest.json"
+
+openssl dgst -sha256 -sign "$private_key" -out "$tmpdir/manifest.sig" "$tmpdir/manifest.json"
+openssl dgst -sha256 -verify "$public_key" -signature "$tmpdir/manifest.sig" "$tmpdir/manifest.json" >/dev/null
+chmod 0644 "$tmpdir/manifest.json" "$tmpdir/manifest.sig"
+mv -T -- "$tmpdir/manifest.json" "$output"
+mv -T -- "$tmpdir/manifest.sig" "$signature"
+echo "Created signed format-2 manifest: $output"
+echo "Created detached signature: $signature"
+echo "Protected roots: ${inventory_roots[*]}"
+echo "Required critical files: ${critical_paths[*]}"
