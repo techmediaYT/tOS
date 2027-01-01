@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <QByteArray>
+#include <QByteArrayView>
 #include <cerrno>
 #include <cstring>
 #include <dirent.h>
@@ -52,20 +53,6 @@ CommandResult run(const QString &program, const QStringList &args, int timeoutMs
 bool safeRegular(const QString &path) {
     QFileInfo info(path);
     return info.isFile() && !info.isSymLink();
-}
-
-bool safeRelativePath(const QString &root, const QString &relative) {
-    if (relative.isEmpty() || relative.startsWith('/') || relative.contains(QChar(0x5c))) return false;
-    const QStringList parts = relative.split('/');
-    QString cursor = QFileInfo(root).canonicalFilePath();
-    if (cursor.isEmpty()) return false;
-    for (const QString &part : parts) {
-        if (part.isEmpty() || part == "." || part == "..") return false;
-        cursor = QDir(cursor).filePath(part);
-        const QFileInfo info(cursor);
-        if (info.isSymLink()) return false;
-    }
-    return true;
 }
 
 QString readValue(const QString &path, const QString &key) {
@@ -344,7 +331,7 @@ bool hashRegularFileNoFollow(const QString &root, const QString &relative,
     for (;;) {
         const ssize_t count = ::read(fd, buffer, sizeof(buffer));
         if (count > 0) {
-            hash.addData(buffer, static_cast<qsizetype>(count));
+            hash.addData(QByteArrayView(buffer, static_cast<qsizetype>(count)));
             continue;
         }
         if (count == 0) break;
