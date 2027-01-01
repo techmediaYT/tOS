@@ -15,6 +15,7 @@ This file separates code that exists in the repository from the target architect
 - Format 2 checks a closed-world inventory: unlisted files, symlinks, special files, unreadable subtrees, missing inventory roots, and missing declared mutable files are critical failures.
 - JSON output and distinct process exit codes are available for automation.
 - The assessor rejects symlinked path components for the candidate root, release marker, manifest, signature, trusted public key, and listed payload files. Manifest paths must use canonical relative POSIX syntax.
+- `tools/toserkscan-manifest`: Bash release helper that generates a format-2 closed-world inventory, verifies the supplied public/private key pair matches, enforces private-key file permissions, rejects symlinks/special files and missing critical files, and creates a detached OpenSSL signature. It never copies the private key.
 - Unit tests cover signature/hash behavior and symlink/path rejection cases.
 - A GitHub Actions workflow exists to run scanner unit tests and the CLI help check.
 
@@ -25,7 +26,7 @@ This file separates code that exists in the repository from the target architect
 - A tRDE desktop session or recovery-specific techConsole / techconfig -g integration.
 - A bootable tOSERK Live image, image signing/release pipeline, boot-chain verification, or independently embedded release trust root.
 - Automatic disk/partition discovery and safe read-only mounting. The current scanner accepts only caller-supplied, already-mounted roots.
-- A signed release manifest generator, release signing integration, key rotation/revocation process, or production trust-root provisioning for tOS. The scanner's default public-key path is only a convention until packaging supplies and protects the key.
+- A production release pipeline that invokes and reviews the manifest generator, reproducible build provenance, key rotation/revocation process, or production trust-root provisioning for tOS. The scanner's default public-key path is only a convention until packaging supplies and protects the key.
 - A production release manifest generator and reviewed, complete inventory of every protected OS tree. Format 2 supports closed-world checks, but no production manifest currently proves that all crucial tOS system files are covered.
 - The /base encrypted rebuild vault, transactional techUpdateHelper writer, rollback generations, or tRE read-only consumer.
 - Persistent network lockdown, compromise-state persistence, data-preserving repair orchestration, boot repair, or reinstall workflow.
@@ -41,9 +42,8 @@ This file separates code that exists in the repository from the target architect
 
 ## Next implementation stages
 
-1. Define and provision the tOS release trust root; add reproducible manifest generation and signing in the trusted release pipeline.
-2. Extend the signed manifest format to declare a closed-world inventory, explicit mutable paths, file types, and required boot/recovery components. Reject unlisted files in protected trees.
-3. Build a tOSERK Live image with independent boot verification, safe installation discovery, read-only assessment, and Manual Maintenance / Emergency Recovery modes.
+1. Provision the tOS release trust root and integrate the new manifest generator into a reviewed, reproducible release pipeline.
+2. Build a tOSERK Live image with independent boot verification, safe installation discovery, read-only assessment, and Manual Maintenance / Emergency Recovery modes.
 4. Implement installer-managed /techRecovery creation and verification, then a minimal independently bootable tRE.
 5. Implement the /base vault and narrowly scoped transactional update authority.
 6. Add failure-injection tests for corrupt root, corrupt tRE, missing vault, interrupted update, bad signatures, missing files, unexpected files, and recovery-media failure.
