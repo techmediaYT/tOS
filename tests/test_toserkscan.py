@@ -172,6 +172,7 @@ class ToserkscanTests(unittest.TestCase):
         }])
         result = assess(self.root, self.key)
         self.assertEqual(result.status, "critical")
+        self.assertEqual(result.recommended_mode, "emergency-recovery-diagnostics-only")
         self.assertTrue(any("required critical system file" in c.detail for c in result.checks))
 
     @patch("tools.toserkscan.subprocess.run")
@@ -215,6 +216,7 @@ class ToserkscanTests(unittest.TestCase):
         }])
         result = assess(self.root, self.key)
         self.assertEqual(result.status, "healthy")
+        self.assertEqual(result.recommended_mode, "manual-maintenance")
 
     @patch("tools.toserkscan.subprocess.run")
     def test_v2_unexpected_file_is_critical(self, run):
