@@ -10,7 +10,7 @@ for token in ['"nvme","sanitize"', '--sanitize-crypto-scramble', '--sanitize-blo
  assert token in s, token
 for token in ['BLKSECDISCARD', 'SANITIZE-PARTITION', 'I understand this will permanently erase all data on this partition', 'I understand this will permanently erase the system drive']:
  assert token in p, token
-assert 'bool safeMode=false' in s and 'a=="--safe-mode"' in s
+assert 'bool execute=false,safeMode=false' in s and 'a=="--safe-mode"' in s
 assert 'authorize_system_sanitize(safeMode)' in s and 'authorize_system_sanitize(safeMode)' in p
 assert 'Are you CERTAIN you want to continue?' in p
 assert '--safe-mode: Are you CERTAIN you want to continue?' in p
