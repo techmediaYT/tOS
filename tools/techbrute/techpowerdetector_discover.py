@@ -41,7 +41,7 @@ def discover(root):
                 "supports_sysfs_authorization_toggle": (node / "authorized").is_file(),
                 "supports_runtime_pm_policy": (node / "power/control").is_file(),
                 # Linux sysfs authorization is not an electrical port power switch.
-                "supports_electrical_port_power_switch": False,
+                "downstream_port_power_control": "unknown_requires_techportbroker_probe",
             })
 
     hwmon = []
@@ -75,7 +75,7 @@ def discover(root):
             "usb_topology_discovery": True,
             "sysfs_authorization": any(d["supports_sysfs_authorization_toggle"] for d in devices),
             "runtime_power_management_policy": any(d["supports_runtime_pm_policy"] for d in devices),
-            "electrical_port_power_switch": False,
+            "electrical_port_power_switch": "conditional_usb_hub_backend_requires_probe",
             "automatic_per_port_sensor_mapping": False,
         },
         "safety_notes": [
