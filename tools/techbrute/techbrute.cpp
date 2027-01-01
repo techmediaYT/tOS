@@ -1377,7 +1377,8 @@ static int ptemp_plan(int argc,char** argv) {
         std::string cmd=argv[1];
         if(cmd=="--help" || cmd=="-h" || cmd=="help") { usage(); return 0; }
         if(cmd=="-g" || cmd=="--gui") return launch_gui();
-        if(cmd=="sanitize") return techbrute::sanitize(argc,argv);\n        if(cmd=="ptemp-plan") return ptemp_plan(argc,argv);
+        if(cmd=="sanitize") return techbrute::sanitize(argc,argv);
+        if(cmd=="ptemp-plan") return ptemp_plan(argc,argv);
         if(cmd=="desv-assess") return techbrute_desv_assess(argc,argv);
         if(cmd=="inventory") return inventory();
         if(cmd=="port-request" && argc==4) return port_request(argv[2],argv[3]);
