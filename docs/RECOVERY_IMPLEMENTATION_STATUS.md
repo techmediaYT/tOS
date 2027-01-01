@@ -63,7 +63,13 @@ This file separates code that exists in the repository from the target architect
 4. Implement installer-managed /techRecovery creation and verification, then a minimal independently bootable tRE.
 5. Implement the /base vault and narrowly scoped transactional update authority.
 6. Add failure-injection tests for corrupt root, corrupt tRE, missing vault, interrupted update, bad signatures, missing files, unexpected files, and recovery-media failure.
-7. Only after those stages pass should the project claim end-to-end recovery readiness.
+6. Only after those stages pass should the project claim end-to-end recovery readiness.
+
+## Repository boundary
+
+The current repository tree contains recovery tools, tests, workflows, and architecture documents, but no tOS root-filesystem definition, installer, kernel/initramfs build, bootloader integration, or Live-image build configuration. Consequently, this repository cannot yet produce or validate a bootable tRE or tOSERK image. Adding a nominal image target without the missing OS build inputs would create an artifact that looks complete but cannot boot; that has deliberately not been done.
+
+The remaining architecture work requires those foundational tOS build and installer components, plus a separately provisioned release trust root. The scanner and techBrute are useful components, not substitutes for that foundation.
 
 ## Current conclusion
 
