@@ -49,7 +49,7 @@ bool safeRegular(const QString &path) {
 }
 
 bool safeRelativePath(const QString &root, const QString &relative) {
-    if (relative.isEmpty() || relative.startsWith('/') || relative.contains('\\\\')) return false;
+    if (relative.isEmpty() || relative.startsWith('/') || relative.contains(QChar(0x5c))) return false;
     const QStringList parts = relative.split('/');
     QString cursor = QFileInfo(root).canonicalFilePath();
     if (cursor.isEmpty()) return false;
