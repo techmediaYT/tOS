@@ -1,7 +1,6 @@
 #include <efi.h>
 #include <efilib.h>
 
-#define LOAD_OPTION_ACTIVE 0x00000001U
 #define MAX_OPTIONS 128
 
 typedef struct {
@@ -99,7 +98,9 @@ static EFI_STATUS boot_option(EFI_HANDLE image, TECHBOOT_OPTION *option) {
     EFI_STATUS status = uefi_call_wrapper(BS->LoadImage, 6, TRUE, image,
         option->device_path, NULL, 0, &child);
     if (EFI_ERROR(status)) return status;
-    return uefi_call_wrapper(BS->StartImage, 3, child, NULL, NULL);
+    status = uefi_call_wrapper(BS->StartImage, 3, child, NULL, NULL);
+    uefi_call_wrapper(BS->UnloadImage, 1, child);
+    return status;
 }
 
 static VOID draw_menu(EFI_SYSTEM_TABLE *st, UINTN selected) {
