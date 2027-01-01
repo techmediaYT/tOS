@@ -20,7 +20,8 @@
 #include <grp.h>
 #include <fcntl.h>
 #include <thread>
-#include <chrono>\n#include <cstdlib>
+#include <chrono>
+#include <cstdlib>\n#include <cstdlib>
 
 namespace fs = std::filesystem;
 static constexpr const char* kSocket="/run/techbrute/techportbroker.sock";
@@ -161,6 +162,11 @@ static bool sensors_safe(const std::string& port,bool allow_unpowered,std::strin
     return true;
 }
 static bool resolve_backend(const std::string& port,techport::UsbPortInfo& info,std::string& error) {
+    const char* test_mode=std::getenv("TECHPORTBROKER_TEST_MODE");
+    if(test_mode && std::string(test_mode)=="1") {
+        error="hardware operations disabled by explicit CI test mode";
+        return false;
+    }
     if(!techport::resolve_usb_port(port,info,error)) return false;
     techport::HubPortState state{};
     if(!techport::inspect_usb_port(info,state,error)) return false;
