@@ -20,7 +20,7 @@
 #include <grp.h>
 #include <fcntl.h>
 #include <thread>
-#include <chrono>
+#include <chrono>\n#include <cstdlib>
 
 namespace fs = std::filesystem;
 static constexpr const char* kSocket="/run/techbrute/techportbroker.sock";
