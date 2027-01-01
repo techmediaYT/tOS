@@ -2,6 +2,7 @@
 set -Eeuo pipefail
 
 repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
+scanner="${1:?usage: toserkscan_manifest_test.sh /path/to/toserkscan}"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 root="$tmp/root"
@@ -36,8 +37,8 @@ jq -e '
 
 install -m 0644 "$out/integrity.manifest.json" "$root/usr/lib/tos/integrity.manifest.json"
 install -m 0644 "$out/integrity.manifest.json.sig" "$root/usr/lib/tos/integrity.manifest.sig"
-python3 "$repo_root/tools/toserkscan.py" --root "$root" --public-key "$keys/release-public.pem" --json \
-  | jq -e '.[0].status == "healthy" and .[0].recommended_mode == "manual-maintenance"' >/dev/null
+"$scanner" --identify-root "$root" --public-key "$keys/release-public.pem" --json \
+  | jq -e '.integrity_status == "healthy" and .recommended_mode == "manual-maintenance"' >/dev/null
 
 # An unexpected symlink must prevent manifest creation.
 ln -s /etc/passwd "$root/usr/bin/unexpected-link"
