@@ -32,6 +32,8 @@ sudo techBrute recover /dev/sda
 sudo techBrute sanitize /dev/sdX --method auto --dry-run
 # Destructive: prompts for the exact displayed serial before erasing
 sudo techBrute sanitize /dev/sdX --method auto --execute
+# Explicit opt-in to broker-mediated USB power-off after verified completion
+sudo techBrute sanitize /dev/sdX --method auto --execute --auto-disconnect
 # Optional extreme-risk override (phrase + invoking-user PAM password + root PAM password if separate)
 sudo techBrute recover /dev/sda /recovery --assume-risk
 sudo techBrute -g
@@ -141,6 +143,8 @@ The override requires the exact phrase `I understand the risks of this operation
 
 If the ATA/NVMe status utility or the device communication path fails during polling, techBrute stops polling and reports `DRIVE COMMUNICATION LOST`, preserving the captured utility diagnostic under `Cause:`. It marks completion `UNKNOWN`, does not retry the sanitize command, and does not request port power-off, reset, or re-enumeration. The drive firmware may still be sanitizing independently; keep the drive powered and do not retry blindly.
 
-Only after the controller's completion state is positively verified does techBrute enter the post-sanitize disconnect step. For USB-attached drives it resolves the USB downstream port from sysfs and asks techPortBroker to issue `DISABLE_PORT`; the broker must independently verify a supported individual-switching hub and its safety policy. If the broker cannot verify power-off, techBrute tells the operator to use the OS safe-removal flow instead. For internally connected SATA/ATA/NVMe/SAS/SCSI drives, techBrute warns that the computer/enclosure must be shut down and physically accessed before disconnecting the drive. It never cuts power or resets a target whose sanitize completion is unknown.
+Automatic disconnection is opt-in per operation with `--auto-disconnect` (the GUI checkbox is unchecked by default). Without that flag, techBrute never requests a port operation. When enabled, only after the controller's completion state is positively verified does techBrute enter the post-sanitize disconnect step. For USB-attached drives it resolves the USB downstream port from sysfs and asks techPortBroker to issue `DISABLE_PORT`; the broker must independently verify a supported individual-switching hub and its safety policy. If the broker cannot verify power-off, techBrute tells the operator to use the OS safe-removal flow instead. For internally connected SATA/ATA/NVMe/SAS/SCSI drives, techBrute warns that the computer/enclosure must be shut down and physically accessed before disconnecting the drive. It never cuts power or resets a target whose sanitize completion is unknown.
+
+The proposed `/ptemp` self-copy workflow is not enabled yet. A candidate region is accepted only if the device/controller supplies a documented, independently verifiable completed-LBA map and confirms host writes to those ranges are safe while sanitize continues. A percentage-derived byte offset, retry counter, or successful write/read-back is not that guarantee. Until such a capability exists, techBrute must not create partitions or write its runtime into the target; it must use a recovery copy on a different physical device or a verified RAM-backed runtime.
 
 The sanitize percentage is not an LBA completion map. ATA/NVMe do not generally expose a host-verifiable list of completed, independently writable sectors during controller-managed whole-drive sanitize. techBrute therefore does not create `/ptemp`, partitions, or recovery files in percentage-guessed regions of the target. Self-preservation copies must use a verified location outside the target drive; writing into the target during sanitize could interfere with the controller operation.
