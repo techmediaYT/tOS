@@ -230,7 +230,9 @@ static std::string process_request(const std::string& msg,uid_t uid,
     if(state.overcurrent) {
         faults[port]="POWER_OVERCURRENT";
         if(!save_faults(faults)) return "DENIED overcurrent detected; fault persistence failed";
-        return "DENIED safety fault latched: POWER_OVERCURRENT";
+        // Power-off is the containment action and remains allowed even while
+        // the fault is latched. All energizing/reset operations stay denied.
+        if(value!="DISABLE_PORT") return "DENIED safety fault latched: POWER_OVERCURRENT";
     }
 
     if(value=="DISABLE_PORT") {
