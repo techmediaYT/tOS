@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tools.toserkscan import assess
+from tools.toserkscan import assess, discover_mounted_roots
 
 
 class ToserkscanTests(unittest.TestCase):
@@ -303,6 +303,34 @@ class ToserkscanTests(unittest.TestCase):
         }])
         result = assess(self.root, self.key)
         self.assertEqual(result.status, "critical")
+
+
+    @patch("tools.toserkscan.subprocess.run")
+    def test_mounted_discovery_skips_pseudo_filesystems_and_deduplicates(self, run):
+        class Result:
+            returncode = 0
+            stderr = ""
+            stdout = json.dumps({
+                "filesystems": [
+                    {"target": "/proc", "fstype": "proc"},
+                    {"target": str(self.root), "fstype": "ext4"},
+                    {"target": str(self.root) + "/", "fstype": "ext4"},
+                    {"target": "/sys", "fstype": "sysfs"},
+                ]
+            })
+        run.return_value = Result()
+        roots = discover_mounted_roots()
+        self.assertEqual(roots, [self.root.resolve()])
+
+    @patch("tools.toserkscan.subprocess.run")
+    def test_mounted_discovery_fails_closed_when_findmnt_fails(self, run):
+        class Result:
+            returncode = 1
+            stdout = ""
+            stderr = "permission denied"
+        run.return_value = Result()
+        with self.assertRaises(RuntimeError):
+            discover_mounted_roots()
 
     def test_non_tos_root_is_ignored(self):
         (self.root / "etc/tos-release").write_text("ID=ubuntu\n")
