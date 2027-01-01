@@ -4,7 +4,8 @@ This repository contains the tOS project entry point and recovery tooling.
 
 ## Current implementation
 
-- [tOSERK scanner prototype](tools/toserkscan.py) — read-only signed-manifest assessment. It remains a prototype and is not yet a production trust system.
+- [tOSERK scanner prototype](tools/toserkscan.py) — read-only signed-manifest assessment; it rejects symlinked trust paths and non-canonical manifest paths. It is not a production trust system.
+- [Recovery implementation status](docs/RECOVERY_IMPLEMENTATION_STATUS.md) — audited implemented, missing, and unverified recovery components.
 - [techBrute native C++ utility](tools/techbrute/) — block-device inventory, SMART diagnostics, resumable raw imaging, partition/filesystem inspection, structure-aware filesystem recovery, signature-based carving, and an initial Qt 6 graphical workspace. No Python runtime is used by techBrute.
 
 ## Full setup (Debian / Ubuntu)
@@ -121,6 +122,7 @@ Do not run filesystem repair tools against the original failing device. This too
 ## Architecture
 
 - [Recovery and Trust Architecture](docs/RECOVERY_ARCHITECTURE.md) — design baseline for tUH, the encrypted /base rebuild vault, tRE/tRDE, techBrute, tOSERK, network lockdown, and staged implementation.
+- [Recovery implementation status](docs/RECOVERY_IMPLEMENTATION_STATUS.md) — current audit; the bootable recovery architecture is not yet implemented.
 
 **tOSERK is a recovery-focused configuration of tOS Live, not a separate OS distribution.** It reuses the tOS Live base and tDE desktop with recovery-specific packages, services, policies, and startup assessment.
 
