@@ -57,7 +57,7 @@ The repository includes `tools/toserkscan-manifest`, a Bash release helper. It r
 
 ```bash
 chmod 600 /secure/offline/tos-release-private.pem
-tools/toserkscan-manifest \
+bash tools/toserkscan-manifest \
   --root /srv/build/tos-root \
   --private-key /secure/offline/tos-release-private.pem \
   --public-key /secure/provisioned/tos-release-public.pem \
