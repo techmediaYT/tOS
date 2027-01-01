@@ -15,8 +15,11 @@
 #include <QTextStream>
 
 #include <algorithm>
-#include <iostream>
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
+#include <iostream>
 
 namespace {
 const QString kDefaultKey = QStringLiteral("/usr/share/toserkscan/trust/tos-release.pub.pem");
@@ -148,6 +151,64 @@ QString optionsFor(const QString &fs) {
     return options.value(fs.toLower(), {});
 }
 
+bool hashRegularFileNoFollow(const QString &root, const QString &relative,
+                           QByteArray *digest, QString *error) {
+    const QStringList parts = relative.split('/');
+    if (parts.isEmpty()) { if (error) *error = "empty relative path"; return false; }
+    int directory = ::open(QFile::encodeName(root).constData(),
+                           O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (directory < 0) {
+        if (error) *error = QStringLiteral("cannot open trusted root: ") + QString::fromLocal8Bit(std::strerror(errno));
+        return false;
+    }
+    for (qsizetype i = 0; i < parts.size(); ++i) {
+        const QByteArray component = QFile::encodeName(parts.at(i));
+        if (component.isEmpty() || component == "." || component == ".." ||
+            component.contains('/')) {
+            ::close(directory);
+            if (error) *error = "unsafe path component";
+            return false;
+        }
+        const bool last = (i + 1 == parts.size());
+        const int flags = last
+            ? (O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+            : (O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        const int next = ::openat(directory, component.constData(), flags);
+        const int saved = errno;
+        ::close(directory);
+        if (next < 0) {
+            if (error) *error = QStringLiteral("openat rejected path component: ") + QString::fromLocal8Bit(std::strerror(saved));
+            return false;
+        }
+        directory = next;
+    }
+    struct stat st {};
+    if (::fstat(directory, &st) != 0 || !S_ISREG(st.st_mode)) {
+        const int saved = errno;
+        ::close(directory);
+        if (error) *error = QStringLiteral("payload is not a regular file: ") + QString::fromLocal8Bit(std::strerror(saved));
+        return false;
+    }
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    char buffer[1024 * 1024];
+    for (;;) {
+        const ssize_t count = ::read(directory, buffer, sizeof(buffer));
+        if (count > 0) {
+            hash.addData(buffer, static_cast<qsizetype>(count));
+            continue;
+        }
+        if (count == 0) break;
+        if (errno == EINTR) continue;
+        const int saved = errno;
+        ::close(directory);
+        if (error) *error = QStringLiteral("payload read failed: ") + QString::fromLocal8Bit(std::strerror(saved));
+        return false;
+    }
+    ::close(directory);
+    if (digest) *digest = hash.result().toHex();
+    return true;
+}
+
 QJsonObject integrityAssessment(const QString &root, const QString &publicKey) {
     QJsonArray checks;
     auto add = [&checks](const QString &name, const QString &status, const QString &detail) {
@@ -198,19 +259,14 @@ QJsonObject integrityAssessment(const QString &root, const QString &publicKey) {
             criticalFailure = true; continue;
         }
         seen.insert(relative);
-        const QString target = QDir(root).filePath(relative);
-        if (!safeRelativePath(root, relative) || !safeRegular(target)) {
-            add(relative, critical ? "critical" : "degraded", "file is missing, non-regular, or a symlink");
+        QByteArray actualDigest;
+        QString hashError;
+        if (!hashRegularFileNoFollow(root, relative, &actualDigest, &hashError)) {
+            add(relative, critical ? "critical" : "degraded",
+                hashError.isEmpty() ? "file is missing, non-regular, or a symlink" : hashError);
             criticalFailure |= critical; degraded |= !critical; continue;
         }
-        QFile payload(target);
-        if (!payload.open(QIODevice::ReadOnly)) {
-            add(relative, critical ? "critical" : "degraded", "file cannot be read");
-            criticalFailure |= critical; degraded |= !critical; continue;
-        }
-        QCryptographicHash hash(QCryptographicHash::Sha256);
-        while (!payload.atEnd()) hash.addData(payload.read(1024 * 1024));
-        const bool matches = hash.result().toHex() == expected.toLatin1();
+        const bool matches = actualDigest == expected.toLatin1();
         add(relative, matches ? "ok" : (critical ? "critical" : "degraded"),
             matches ? "SHA-256 matches signed manifest" : "SHA-256 mismatch");
         criticalFailure |= !matches && critical;
