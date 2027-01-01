@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-add_executable(techbrute techbrute.cpp techbrute_sanitize.cpp techbrute_partition_sanitize.cpp)
+add_executable(techbrute techbrute.cpp techbrute_sanitize.cpp techbrute_partition_sanitize.cpp techbrute_desv.cpp)
 target_link_libraries(techbrute PRIVATE pam)
 target_compile_options(techbrute PRIVATE -Wall -Wextra -Wpedantic)
 install(TARGETS techbrute RUNTIME DESTINATION bin)
