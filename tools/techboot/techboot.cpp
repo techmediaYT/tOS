@@ -508,6 +508,8 @@ class EntryWidget final : public QFrame {
 public:
     EntryWidget(const BootEntry &entry, QWidget *parent = nullptr) : QFrame(parent), m_entry(entry) {
         setObjectName(QStringLiteral("entryCard"));
+        // Let QListWidget own pointer input so clicks select the whole card.
+        setAttribute(Qt::WA_TransparentForMouseEvents);
         auto *row = new QHBoxLayout(this); row->setContentsMargins(15, 11, 15, 11); row->setSpacing(14);
         row->addWidget(new OsMark(entry, this));
         auto *texts = new QVBoxLayout; texts->setSpacing(2);
@@ -540,8 +542,9 @@ public:
             QLabel#status { color:#A6A2B2; font-size:13px; }
             QLabel#section { color:#B8B4C7; font-size:13px; font-weight:700; letter-spacing:2px; }
             QFrame#entryCard { background:#1B1B25; border:1px solid #393644; border-radius:17px; }
-            QFrame#entryCard:hover { background:#242131; border:1px solid #9875DC; }
-            QFrame#entryCard[selected="true"] { background:#292238; border:2px solid #9875DC; }
+            QFrame#entryCard:hover { background:#1B1B25; border:1px solid #393644; }
+            QFrame#entryCard[selected="true"],
+            QFrame#entryCard[selected="true"]:hover { background:#292238; border:2px solid #9875DC; }
             QLabel#entryName { background:transparent; font-size:21px; font-weight:650; }
             QLabel#entryDetail { background:transparent; color:#A29EAF; font-size:13px; }
             QLabel#launchMark { background:transparent; color:#BDA1FF; font-size:34px; font-weight:500; }
@@ -566,7 +569,7 @@ public:
         auto *subtitle = new QLabel(QStringLiteral("Choose an operating system"), this); subtitle->setStyleSheet("font-size:34px;font-weight:700;margin-top:12px;");
         root->addWidget(subtitle);
         auto *section = new QLabel(QStringLiteral("AVAILABLE BOOT ENTRIES"), this); section->setObjectName(QStringLiteral("section")); root->addWidget(section);
-        m_list = new QListWidget(this); m_list->setSpacing(10); m_list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel); m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff); m_list->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded); root->addWidget(m_list, 1);
+        m_list = new QListWidget(this); m_list->setSpacing(10); m_list->setSelectionMode(QAbstractItemView::SingleSelection); m_list->setSelectionBehavior(QAbstractItemView::SelectItems); m_list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel); m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff); m_list->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff); root->addWidget(m_list, 1);
         m_status = new QLabel(this); m_status->setObjectName(QStringLiteral("status")); m_status->setWordWrap(true); root->addWidget(m_status);
         auto *actions = new QHBoxLayout; actions->setSpacing(12);
         auto *advanced = new QPushButton(QStringLiteral("Advanced startup"), this);
