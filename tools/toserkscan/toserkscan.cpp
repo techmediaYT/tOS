@@ -372,26 +372,37 @@ QJsonObject integrityAssessment(const QString &root, const QString &publicKey) {
             QString::fromLocal8Bit(std::strerror(errno)));
         return {{"status", "critical"}, {"recommended_mode", "emergency-recovery-diagnostics-only"}, {"checks", checks}};
     }
-    const QString workspacePath = QFile::decodeName(createdWorkspace);
+    const std::string workspacePath(createdWorkspace);
     struct WorkspaceCleanup {
-        QString path;
-        ~WorkspaceCleanup() { if (!path.isEmpty()) QDir(path).removeRecursively(); }
+        std::string path;
+        ~WorkspaceCleanup() {
+            if (!path.empty()) QDir(QString::fromLocal8Bit(path.c_str())).removeRecursively();
+        }
     } workspaceCleanup{workspacePath};
-    const QDir workspace(workspacePath);
-    const QString keyCopy = workspace.filePath("trusted.pub");
-    const QString manifestCopy = workspace.filePath("manifest.json");
-    const QString signatureCopy = workspace.filePath("manifest.sig");
-    auto writeSnapshot = [](const QString &path, const QByteArray &bytes, QString *error) {
-        QFile file(path);
-        if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
-            if (error) *error = file.errorString();
+    const std::string keyCopy = workspacePath + "/trusted.pub";
+    const std::string manifestCopy = workspacePath + "/manifest.json";
+    const std::string signatureCopy = workspacePath + "/manifest.sig";
+    auto writeSnapshot = [](const std::string &path, const QByteArray &bytes, QString *error) {
+        const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+        if (fd < 0) {
+            if (error) *error = QString::fromLocal8Bit(std::strerror(errno));
             return false;
         }
-        if (file.write(bytes) != bytes.size() || !file.flush()) {
-            if (error) *error = file.errorString();
-            return false;
+        qsizetype offset = 0;
+        while (offset < bytes.size()) {
+            const ssize_t count = ::write(fd, bytes.constData() + offset,
+                                          static_cast<std::size_t>(bytes.size() - offset));
+            if (count > 0) offset += static_cast<qsizetype>(count);
+            else if (count < 0 && errno == EINTR) continue;
+            else {
+                if (error) *error = QString::fromLocal8Bit(std::strerror(errno));
+                ::close(fd);
+                return false;
+            }
         }
-        return true;
+        const bool closed = (::close(fd) == 0);
+        if (!closed && error) *error = QString::fromLocal8Bit(std::strerror(errno));
+        return closed;
     };
     QString snapshotError;
     if (!writeSnapshot(keyCopy, publicKeyBytes, &snapshotError) ||
@@ -400,8 +411,9 @@ QJsonObject integrityAssessment(const QString &root, const QString &publicKey) {
         add("manifest_trust", "critical", "cannot create immutable-input verification snapshots: " + snapshotError);
         return {{"status", "critical"}, {"recommended_mode", "emergency-recovery-diagnostics-only"}, {"checks", checks}};
     }
-    const auto verify = run("openssl", {"dgst", "-sha256", "-verify", keyCopy,
-                                        "-signature", signatureCopy, manifestCopy}, 15000);
+    const auto verify = run("openssl", {"dgst", "-sha256", "-verify", QString::fromLocal8Bit(keyCopy.c_str()),
+                                        "-signature", QString::fromLocal8Bit(signatureCopy.c_str()),
+                                        QString::fromLocal8Bit(manifestCopy.c_str())}, 15000);
     if (verify.code != 0) {
         add("manifest_signature", "critical", verify.error.isEmpty() ? verify.out : verify.error);
         return {{"status", "critical"}, {"recommended_mode", "emergency-recovery-diagnostics-only"}, {"checks", checks}};
