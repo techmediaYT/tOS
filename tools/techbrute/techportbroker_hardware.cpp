@@ -1,6 +1,6 @@
 #include "techportbroker_hardware.h"
 #include <algorithm>
-#include <chrono>
+#include <chrono>\n#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <fcntl.h>
@@ -81,14 +81,14 @@ bool resolve_usb_port(const std::string& port, UsbPortInfo& out, std::string& er
     try { port_number = static_cast<unsigned>(std::stoul(leaf.substr(separator + 1))); }
     catch (...) { error = "invalid USB downstream port number"; return false; }
     unsigned bus = 0, address = 0;
-    if (!read_uint(hub / "busnum", bus) || !read_uint(hub / "devnum", address) || !bus || !address) {
+    unsigned protocol = 0;\n    if (!read_uint(hub / "bDeviceProtocol", protocol)) protocol = 0;\n    if (!read_uint(hub / "busnum", bus) || !read_uint(hub / "devnum", address) || !bus || !address) {
         error = "parent hub bus/device address is unavailable"; return false;
     }
     out.device_sysfs = device.string();
     out.hub_sysfs = hub.string();
     out.hub_port = port_number;
     out.bus = bus;
-    out.device = address;
+    out.device = address;\n    out.superspeed = protocol == 3;
     return true;
 }
 bool hub_supports_individual_power(const unsigned char* descriptor, std::size_t length,
@@ -116,13 +116,13 @@ bool decode_port_status(const unsigned char* data, std::size_t length,
     state.connected = (status & 0x0001u) != 0;
     state.resetting = (status & 0x0010u) != 0;
     state.overcurrent = (status & 0x0008u) != 0;
-    state.powered = (status & 0x0100u) != 0;
+    state.powered = (status & (superspeed ? 0x0200u : 0x0100u)) != 0;
     return true;
 }
 bool inspect_usb_port(const UsbPortInfo& info, HubPortState& state, std::string& error) {
     int fd = -1;
     if (!open_hub(info, fd, error)) return false;
-    const bool descriptor_ok = get_hub_descriptor(fd, info.hub_port, error);
+    const bool descriptor_ok = get_hub_descriptor(fd, info.hub_port, info.superspeed, error);
     const bool status_ok = descriptor_ok && get_status(fd, info.hub_port, state, error);
     close(fd);
     return status_ok;
@@ -130,7 +130,7 @@ bool inspect_usb_port(const UsbPortInfo& info, HubPortState& state, std::string&
 bool set_usb_port_power(const UsbPortInfo& info, bool enabled, std::string& error) {
     int fd = -1;
     if (!open_hub(info, fd, error)) return false;
-    bool ok = get_hub_descriptor(fd, info.hub_port, error);
+    bool ok = get_hub_descriptor(fd, info.hub_port, info.superspeed, error);
     if (ok) {
         // USB hub class request: Set/ClearPortFeature(PORT_POWER).
         ok = transfer(fd, 0x23, enabled ? 0x03 : 0x01, 0x0008,
@@ -153,7 +153,7 @@ bool set_usb_port_power(const UsbPortInfo& info, bool enabled, std::string& erro
 bool reset_usb_port(const UsbPortInfo& info, std::string& error) {
     int fd = -1;
     if (!open_hub(info, fd, error)) return false;
-    bool ok = get_hub_descriptor(fd, info.hub_port, error);
+    bool ok = get_hub_descriptor(fd, info.hub_port, info.superspeed, error);
     HubPortState state{};
     if (ok) ok = get_status(fd, info.hub_port, state, error);
     if (ok && (!state.powered || !state.connected || state.overcurrent)) {
