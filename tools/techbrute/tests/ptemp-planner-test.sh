@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 bin="$1"
-[ -n "$bin" ] || { echo "usage: ptemp-planner-test.sh /path/to/techbrute-ptemp-plan" >&2; exit 2; }
-out="$("$bin" --erase-at-percent 80 --seconds-per-percent 10 --setup-seconds 10 --copy-seconds 20 --verify-seconds 5 --attempt-seconds 2 --handoff-seconds 5)"
+[ -n "$bin" ] || { echo "usage: ptemp-planner-test.sh /path/to/techbrute" >&2; exit 2; }
+out="$("$bin" ptemp-plan --erase-at-percent 80 --seconds-per-percent 10 --setup-seconds 10 --copy-seconds 20 --verify-seconds 5 --attempt-seconds 2 --handoff-seconds 5)"
 printf '%s\n' "$out" | grep -q 'source=internal_tRE'
 printf '%s\n' "$out" | grep -q 'erk_copy=NOT_REQUIRED_EXTERNAL'
 printf '%s\n' "$out" | grep -q 'migration_scope=COMPLETE_tRE_FILESYSTEM_TREE_ONLY'
