@@ -31,6 +31,7 @@
 #include <QImageReader>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QStyle>
 #include <algorithm>
 
 struct BootEntry {
