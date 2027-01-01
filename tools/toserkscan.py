@@ -15,6 +15,8 @@ import re
 import subprocess
 import sys
 import stat
+import shlex
+import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -180,6 +182,246 @@ def discover_mounted_roots() -> list[Path]:
     if isinstance(entries, list):
         visit(entries)
     return found
+
+
+
+SUPPORTED_FILESYSTEMS = {
+    "ext2": "ro,nosuid,nodev,noexec,noload",
+    "ext3": "ro,nosuid,nodev,noexec,noload",
+    "ext4": "ro,nosuid,nodev,noexec,noload",
+    "xfs": "ro,nosuid,nodev,noexec,norecovery",
+    "btrfs": "ro,nosuid,nodev,noexec,nologreplay",
+    "vfat": "ro,nosuid,nodev,noexec",
+    "fat": "ro,nosuid,nodev,noexec",
+    "exfat": "ro,nosuid,nodev,noexec",
+    "ntfs": "ro,nosuid,nodev,noexec",
+    "ntfs3": "ro,nosuid,nodev,noexec",
+}
+BLOCK_TYPES = {"disk", "part", "lvm", "crypt", "raid", "md", "mpath"}
+TOS_IDS = {"tos", "techos", "techoperatingsystem"}
+TDE_MARKERS = (
+    "var/lib/techde-baked",
+    "usr/share/wayland-sessions/techcompositor.desktop",
+    "usr/share/xsessions/techcompositor.desktop",
+    "usr/local/share/wayland-sessions/techcompositor.desktop",
+    "usr/local/bin/techconfig",
+    "usr/bin/techconfig",
+)
+
+
+def _read_os_release(root: Path) -> dict[str, str]:
+    for relative in (Path("etc/os-release"), Path("usr/lib/os-release")):
+        candidate = root / relative
+        if not _is_safe_regular_file(candidate):
+            continue
+        values: dict[str, str] = {}
+        try:
+            lines = candidate.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            if not line or line.lstrip().startswith("#") or "=" not in line:
+                continue
+            key, raw = line.split("=", 1)
+            if not re.fullmatch(r"[A-Z0-9_]+", key):
+                continue
+            try:
+                parsed = shlex.split(raw, comments=False, posix=True)
+                values[key] = parsed[0] if parsed else ""
+            except ValueError:
+                values[key] = raw.strip().strip('"').strip("'")
+        return values
+    return {}
+
+
+def identify_installation(root_value: str | Path) -> dict[str, Any] | None:
+    """Identify a Linux root and tDE markers without executing target files."""
+    root = Path(root_value).absolute()
+    if _has_symlink_component(root) or not root.is_dir():
+        return None
+    os_release = _read_os_release(root)
+    tos_marker_id = _read_installation_id(root)
+    distro_id = os_release.get("ID", "").lower()
+    is_tos = distro_id in TOS_IDS or tos_marker_id is not None
+    if not os_release and not is_tos:
+        return None
+
+    marker_hits = [
+        marker for marker in TDE_MARKERS
+        if _is_safe_regular_file(root / marker)
+    ]
+    # A baked image marker or the actual installed compositor session is a
+    # strong signal. techconfig alone is deliberately not enough.
+    strong_tde = any(marker in marker_hits for marker in TDE_MARKERS[:3])
+    is_tde = strong_tde or len(marker_hits) >= 2
+    pretty_name = os_release.get("PRETTY_NAME") or (
+        "tOS" if is_tos else os_release.get("NAME") or distro_id or "GNU/Linux"
+    )
+    return {
+        "root": str(root),
+        "distribution_id": distro_id or ("tos" if is_tos else "unknown"),
+        "distribution_name": pretty_name,
+        "is_tos": is_tos,
+        "is_tde": is_tde,
+        "tde_markers": marker_hits,
+        "reinstall_available": is_tos,
+        "reinstall_message": (
+            "tOS reinstall is available from trusted tOSERK media; this finding alone does not authorize or start it."
+            if is_tos else
+            "Reinstall unavailable: this is not a tOS installation. The existing GNU/Linux distribution will not be overwritten."
+        ),
+    }
+
+
+def _walk_lsblk(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    found: list[dict[str, Any]] = []
+    for entry in entries:
+        if isinstance(entry, dict):
+            found.append(entry)
+            children = entry.get("children")
+            if isinstance(children, list):
+                found.extend(_walk_lsblk(children))
+    return found
+
+
+def _mount_options_for(filesystem: str) -> str | None:
+    return SUPPORTED_FILESYSTEMS.get(filesystem.lower())
+
+
+def scan_disks(public_key_value: str | Path) -> dict[str, Any]:
+    """Inventory block devices and inspect supported filesystems read-only.
+
+    Only already-mounted filesystems or explicitly supported filesystem types
+    are inspected. Unmounted filesystems are mounted temporarily with journal
+    replay/recovery disabled where the filesystem supports that option.
+    """
+    if os.geteuid() != 0:
+        raise RuntimeError("whole-disk scan requires root to enumerate and mount partitions read-only")
+    try:
+        proc = subprocess.run(
+            ["lsblk", "--json", "--paths", "--output",
+             "PATH,TYPE,FSTYPE,LABEL,UUID,MOUNTPOINTS,RO"],
+            check=False, capture_output=True, text=True, timeout=20,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError(f"cannot enumerate block devices with lsblk: {exc}") from exc
+    if proc.returncode != 0:
+        raise RuntimeError((proc.stderr or "lsblk failed").strip())
+    try:
+        document = json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"lsblk returned invalid JSON: {exc}") from exc
+
+    blockdevices = document.get("blockdevices", [])
+    if not isinstance(blockdevices, list):
+        raise RuntimeError("lsblk returned an invalid block-device inventory")
+
+    report: dict[str, Any] = {"installations": [], "devices": [], "warnings": []}
+    seen_roots: set[str] = set()
+    seen_devices: set[str] = set()
+
+    def inspect_root(root: Path, device: dict[str, Any]) -> None:
+        identity = identify_installation(root)
+        if identity is None:
+            return
+        root_key = identity["root"]
+        if root_key in seen_roots:
+            return
+        seen_roots.add(root_key)
+        identity["device"] = device.get("path")
+        identity["filesystem"] = device.get("fstype")
+        identity["label"] = device.get("label")
+        if identity["is_tos"]:
+            result = assess(root, public_key_value)
+            identity["integrity_status"] = result.status if result else "unverified"
+            identity["integrity_checks"] = [asdict(check) for check in result.checks] if result else []
+            identity["recommended_mode"] = result.recommended_mode if result else "emergency-recovery-diagnostics-only"
+        else:
+            identity["integrity_status"] = "not-applicable"
+            identity["integrity_checks"] = []
+            identity["recommended_mode"] = "external-distro-detected"
+        report["installations"].append(identity)
+
+    for node in _walk_lsblk(blockdevices):
+        path_value = node.get("path")
+        node_type = node.get("type")
+        filesystem = (node.get("fstype") or "").lower()
+        if not isinstance(path_value, str) or node_type not in BLOCK_TYPES:
+            continue
+        if path_value in seen_devices:
+            continue
+        seen_devices.add(path_value)
+        device_info = {
+            "path": path_value,
+            "type": node_type,
+            "fstype": filesystem or None,
+            "label": node.get("label"),
+            "uuid": node.get("uuid"),
+            "read_only": str(node.get("ro", "0")) == "1",
+        }
+        report["devices"].append(device_info)
+        mountpoints = node.get("mountpoints") or []
+        if isinstance(mountpoints, str):
+            mountpoints = [mountpoints]
+        mountpoints = [value for value in mountpoints if isinstance(value, str) and value]
+        if mountpoints:
+            for mountpoint in mountpoints:
+                inspect_root(Path(mountpoint), device_info)
+            continue
+        if not filesystem:
+            report["warnings"].append({
+                "device": path_value,
+                "reason": "No recognized filesystem signature; encrypted, swap, raw, or unsupported volume was not opened."
+            })
+            continue
+        options = _mount_options_for(filesystem)
+        if options is None:
+            report["warnings"].append({
+                "device": path_value,
+                "reason": f"Filesystem {filesystem} is not in the read-only mount allowlist; skipped."
+            })
+            continue
+        mount_dir = Path(tempfile.mkdtemp(prefix="toserkscan-", dir="/run"))
+        mounted = False
+        try:
+            try:
+                mount_proc = subprocess.run(
+                    ["mount", "-t", filesystem, "-o", options, "--", path_value, str(mount_dir)],
+                    check=False, capture_output=True, text=True, timeout=30,
+                )
+            except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
+                report["warnings"].append({"device": path_value, "reason": f"Read-only mount unavailable: {exc}"})
+                continue
+            if mount_proc.returncode != 0:
+                detail = (mount_proc.stderr or mount_proc.stdout or "mount failed").strip()
+                report["warnings"].append({"device": path_value, "reason": f"Read-only mount failed: {detail}"})
+                continue
+            mounted = True
+            inspect_root(mount_dir, device_info)
+        finally:
+            if mounted:
+                try:
+                    unmount_proc = subprocess.run(
+                        ["umount", "--", str(mount_dir)],
+                        check=False, capture_output=True, text=True, timeout=30,
+                    )
+                    if unmount_proc.returncode != 0:
+                        report["warnings"].append({
+                            "device": path_value,
+                            "reason": "CRITICAL: temporary read-only mount could not be unmounted; inspect manually before continuing."
+                        })
+                except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
+                    report["warnings"].append({
+                        "device": path_value,
+                        "reason": f"CRITICAL: could not confirm temporary mount cleanup: {exc}"
+                    })
+            if not mounted or not mount_dir.is_mount():
+                try:
+                    mount_dir.rmdir()
+                except OSError:
+                    pass
+
+    return report
 
 
 def assess(root_value: str | Path, public_key_value: str | Path) -> Assessment | None:
@@ -457,10 +699,34 @@ def main(argv: list[str] | None = None) -> int:
                            help="already-mounted, read-only candidate tOS root; may be repeated")
     selection.add_argument("--discover-mounted", action="store_true",
                            help="discover already-mounted filesystem roots; never mounts or changes storage")
+    selection.add_argument("--scan-disks", action="store_true",
+                           help="scan block devices and supported Linux filesystems using temporary read-only mounts")
     parser.add_argument("--public-key", default=str(DEFAULT_PUBLIC_KEY),
                         help="trusted tOS release public key from the tOSERK image")
     parser.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     args = parser.parse_args(argv)
+
+    if args.scan_disks:
+        try:
+            report = scan_disks(args.public_key)
+        except RuntimeError as exc:
+            print(f"Disk scan failed: {exc}", file=sys.stderr)
+            return 2
+        if args.json:
+            print(json.dumps(report, indent=2))
+        else:
+            if not report["installations"]:
+                print("No GNU/Linux installations found on supported, readable filesystems.")
+            for item in report["installations"]:
+                print(f'{item["root"]} ({item["device"]}): {item["distribution_name"]}')
+                print(f'  tOS: {"yes" if item["is_tos"] else "no"} | tDE: {"yes" if item["is_tde"] else "no"}')
+                print(f'  Reinstall: {"AVAILABLE" if item["reinstall_available"] else "UNAVAILABLE"} — {item["reinstall_message"]}')
+                if item["is_tos"]:
+                    print(f'  Integrity: {item["integrity_status"].upper()}')
+                    print(f'  Recommended mode: {item["recommended_mode"]}')
+            for warning in report["warnings"]:
+                print(f'WARNING {warning.get("device", "")}: {warning["reason"]}')
+        return 3 if any(x.get("integrity_status") == "critical" for x in report["installations"]) else (0 if report["installations"] else 2)
 
     try:
         roots = [Path(value) for value in args.root] if args.root else discover_mounted_roots()
