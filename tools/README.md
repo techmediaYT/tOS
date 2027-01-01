@@ -124,9 +124,22 @@ The source device/image is never an output destination. Recovered files may be w
 
 This is a layered recovery workflow, not a guarantee of restoration. It cannot reconstruct overwritten sectors, decrypt encrypted volumes, repair filesystems, rewrite partition tables, or recover all fragmented files after severe metadata damage. Keep the original image and ddrescue mapfile unchanged. Do not run repair tools against a failing source device.
 
-## tOSERK scanner prototype
+## tOSERK scanner (native C++)
 
-`toserkscan.py` remains a separate read-only signed-manifest assessor. It is not part of techBrute and is not a production trust system.
+The standalone `toserkscan` executable is implemented in C++17 with Qt 6 Core. It is separate from techBrute and has no Python runtime dependency.
+
+Build on Debian/Ubuntu:
+
+```sh
+sudo apt install build-essential cmake g++ qt6-base-dev
+cmake -S tools/toserkscan -B build/toserkscan -DCMAKE_BUILD_TYPE=Release
+cmake --build build/toserkscan --parallel
+sudo cmake --install build/toserkscan
+sudo toserkscan --scan-disks
+sudo toserkscan --scan-disks --json
+```
+
+It discovers supported GNU/Linux roots, identifies tOS and tDE, and marks reinstall unavailable for every non-tOS distribution. Its signed-manifest check is an assessment only, not authorization for repair or destructive actions. It uses read-only temporary mounts for supported unmounted filesystems; LUKS unlocking and unsupported filesystem types remain out of scope.
 
 
 Image partition discovery:
