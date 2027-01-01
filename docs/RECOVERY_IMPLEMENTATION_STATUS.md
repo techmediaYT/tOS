@@ -18,7 +18,8 @@ This file separates code that exists in the repository from the target architect
 - The assessor rejects symlinked path components for the candidate root, release marker, manifest, signature, trusted public key, and listed payload files. Manifest paths must use canonical relative POSIX syntax.
 - `tools/toserkscan-manifest`: Bash release helper that generates a format-2 closed-world inventory, verifies the supplied public/private key pair matches, enforces private-key file permissions, rejects symlinks/special files and missing critical files, and creates a detached OpenSSL signature. It never copies the private key.
 - Unit tests cover signature/hash behavior and symlink/path rejection cases.
-- A GitHub Actions workflow exists to run scanner unit tests and the CLI help check.
+- A GitHub Actions workflow runs scanner unit tests, CLI help, and an integration test that generates a signed format-2 manifest, verifies its signature, assesses the generated candidate as healthy, and rejects symlinks/missing critical files.
+- Latest verified tOSERK scanner workflow: run 527 passed (commit `aba894693553c2abe57bd69cce417c6621ada1ae`).
 
 ## Not implemented or not verified
 
@@ -36,6 +37,7 @@ This file separates code that exists in the repository from the target architect
 ## Safety and trust limitations
 
 - The scanner is read-only and does not mount, repair, write, erase, or certify an installation.
+- The manifest generator is a release-time helper only. No official tOS release manifest or production release-signing pipeline has been created yet.
 - It must run from a separately trusted tOSERK environment with a public key provisioned independently of the candidate installation. A key stored only inside the candidate root is not a trust anchor.
 - A healthy result means only that the checks defined by the supplied signed manifest passed. It is not proof that the OS is malware-free or vulnerability-free.
 - Format 1 manifests are always degraded. Format 2 can detect modifications to every listed critical system file and unexpected files within declared inventory roots, but only if the trusted release process supplies a complete and correct signed inventory. Do not use the current prototype as authorization for destructive repair, automatic boot, or network unlock.
