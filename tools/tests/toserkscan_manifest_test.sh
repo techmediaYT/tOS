@@ -40,6 +40,16 @@ install -m 0644 "$out/integrity.manifest.json.sig" "$root/usr/lib/tos/integrity.
 "$scanner" --identify-root "$root" --public-key "$keys/release-public.pem" --json \
   | jq -e '.integrity_status == "healthy" and .recommended_mode == "manual-maintenance"' >/dev/null
 
+# Replace a signed critical payload with a symlink after signing. The scanner
+# must reject the payload without following the link or hashing its target.
+mv "$root/usr/bin/techconfig" "$root/usr/bin/techconfig.real"
+ln -s techconfig.real "$root/usr/bin/techconfig"
+"$scanner" --identify-root "$root" --public-key "$keys/release-public.pem" --json \
+  | jq -e '.integrity_status == "critical" and
+           any(.integrity_checks[]; .name == "usr/bin/techconfig" and .status == "critical")' >/dev/null
+rm "$root/usr/bin/techconfig"
+mv "$root/usr/bin/techconfig.real" "$root/usr/bin/techconfig"
+
 # An unexpected symlink must prevent manifest creation.
 ln -s /etc/passwd "$root/usr/bin/unexpected-link"
 if bash "$repo_root/tools/toserkscan-manifest" \
