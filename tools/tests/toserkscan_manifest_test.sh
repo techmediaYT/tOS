@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+root="$tmp/root"
+keys="$tmp/keys"
+out="$tmp/release"
+mkdir -p "$root/usr/bin" "$root/var/lib/tos" "$keys" "$out"
+printf '#!/bin/sh\nexit 0\n' > "$root/usr/bin/techconfig"
+printf 'runtime\n' > "$root/var/lib/tos/runtime-state"
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$keys/release-private.pem" >/dev/null 2>&1
+openssl pkey -in "$keys/release-private.pem" -pubout -out "$keys/release-public.pem" >/dev/null 2>&1
+
+"$repo_root/tools/toserkscan-manifest" \
+  --root "$root" \
+  --private-key "$keys/release-private.pem" \
+  --public-key "$keys/release-public.pem" \
+  --output-manifest "$out/integrity.manifest.json" \
+  --inventory-root usr/bin \
+  --inventory-root var/lib/tos \
+  --critical usr/bin/techconfig \
+  --mutable var/lib/tos/runtime-state
+
+openssl dgst -sha256 -verify "$keys/release-public.pem" \
+  -signature "$out/integrity.manifest.json.sig" "$out/integrity.manifest.json"
+jq -e '
+  .format == 2 and
+  (.critical_paths == ["usr/bin/techconfig"]) and
+  (.mutable_paths == ["var/lib/tos/runtime-state"]) and
+  ([.files[] | select(.path == "usr/bin/techconfig" and .critical == true)] | length == 1) and
+  ([.files[] | select(.path == "var/lib/tos/runtime-state")] | length == 0)
+' "$out/integrity.manifest.json" >/dev/null
+
+# An unexpected symlink must prevent manifest creation.
+ln -s /etc/passwd "$root/usr/bin/unexpected-link"
+if "$repo_root/tools/toserkscan-manifest" \
+  --root "$root" --private-key "$keys/release-private.pem" \
+  --public-key "$keys/release-public.pem" \
+  --output-manifest "$out/should-not-exist.json" \
+  --inventory-root usr/bin --critical usr/bin/techconfig; then
+  echo "Expected symlink inventory rejection" >&2
+  exit 1
+fi
+[[ ! -e "$out/should-not-exist.json" && ! -e "$out/should-not-exist.json.sig" ]]
+
+# A critical file omitted from the build tree must fail.
+rm "$root/usr/bin/techconfig"
+if "$repo_root/tools/toserkscan-manifest" \
+  --root "$root" --private-key "$keys/release-private.pem" \
+  --public-key "$keys/release-public.pem" \
+  --output-manifest "$out/missing-critical.json" \
+  --inventory-root usr/bin --critical usr/bin/techconfig; then
+  echo "Expected missing critical file rejection" >&2
+  exit 1
+fi
+[[ ! -e "$out/missing-critical.json" && ! -e "$out/missing-critical.json.sig" ]]
+
+echo "tOSERK manifest generator tests passed"
