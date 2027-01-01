@@ -36,15 +36,17 @@ sudo techBrute -g
 
 ## Sanitize whole drives or individual partitions
 
-`sanitize /dev/sdX` uses controller-native NVMe/ATA/SCSI sanitize and erases the entire drive. `sanitize /dev/sdX1 --method secure-discard` targets only that partition with Linux `BLKSECDISCARD`; it refuses devices that reject secure discard and never falls back to ordinary discard or host overwrites. Partition-table metadata and neighboring partitions are outside the requested range. Secure-discard semantics depend on device firmware and are not forensic proof of every flash cell.
+`sanitize /dev/sdX` uses controller-native NVMe/ATA/SCSI sanitize and erases the entire drive. `sanitize /dev/sdX1` targets only that partition. Its Linux `BLKSECDISCARD` backend refuses devices that reject secure discard and never falls back to ordinary discard or host overwrites. The operation is named `sanitize` for both whole-drive and partition targets; backend terminology appears only as technical detail. Partition-table metadata and neighboring partitions are outside the requested range. Secure-discard semantics depend on device firmware and are not forensic proof of every flash cell.
 
 System-drive or system-partition targets trigger a prominent warning. Bypassing the warning requires the exact phrase `I understand this will permanently erase the system drive` and PAM authentication for the invoking account (plus root when separate). This authorization does not make an active root filesystem safe to erase; the OS may crash or the kernel/device may reject the request. The system-drive `--multi-pass` path is unconditionally forbidden; no override can enable it. Both operation types require typed target identity and final confirmation.
 
 ```sh
-# Partition-only preview
-sudo techBrute sanitize /dev/sdX1 --method secure-discard --dry-run
+# Partition-only preview (same SANITIZE operation name)
+sudo techBrute sanitize /dev/sdX1 --dry-run
 # Destructive partition-only sanitize
-sudo techBrute sanitize /dev/sdX1 --method secure-discard --execute
+sudo techBrute sanitize /dev/sdX1 --execute
+# Two partition-range sanitize passes; forbidden on the system drive
+sudo techBrute sanitize /dev/sdX1 --multi-pass --execute
 # Preview whole-drive controller-native sanitize
 sudo techBrute sanitize /dev/sdX --method auto --dry-run
 # Destructive whole-drive sanitize
@@ -55,7 +57,7 @@ sudo techBrute sanitize /dev/sdX --method auto --multi-pass --execute
 sudo techBrute sanitize /dev/sdX --method auto --execute --auto-disconnect
 ```
 
-`--multi-pass` waits for the first controller-native sanitize to report verified completion before requesting a second full pass. It is unconditionally rejected for the main/system drive, with no override, and is unsupported for partition-only `secure-discard`.
+`--multi-pass` repeats the same selected sanitize backend exactly twice. For whole drives, pass 2 is requested only after the controller reports pass 1 complete. For partitions, the same `BLKSECDISCARD` request is issued a second time only after the first ioctl returns successfully. A failure stops the sequence; techBrute never switches backend. It is unconditionally rejected for any target on the main/system drive, with no override.
 
 With no arguments, techBrute enumerates physical disks, presents detected model/capacity/transport information, lets the user choose a source, and offers a scan or recovery workflow. `recover` prepares the dated session and selects its Images output automatically. `scan` writes diagnostics to the terminal. `-g` launches the native Qt 6 graphical workspace when `techbrute-gui` is installed. The GUI reads inventory and runs diagnostics/recovery through the same `techbrute` executable, preserving the CLI engine's source/destination validation and confirmation flow. Build `techbrute-gui` with Qt 6 Widgets development files (`qt6-base-dev`). For compositor-owned techBlur on Wayland, also install `qt6-wayland-dev` and `qt6-base-private-dev`; the GUI then requests the techBlur protocol over its actual Wayland surface. The whole window uses 70% opacity and rounded corners. If techBlur is unavailable from the compositor, the client leaves blur unapplied rather than faking it. The GUI currently provides the overview, device inventory, diagnostic output, destination selection, and initial disk-imaging workflow. It is not yet a full recovery browser and does not yet implement full live USB event monitoring in the GUI or the independent tRE recovery compositor.
 
