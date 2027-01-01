@@ -155,10 +155,10 @@ The override requires the exact phrase `I understand the risks of this operation
 
 ### /ptemp preservation timing planner (experimental)
 
-The native C++ `techbrute-ptemp-plan` utility calculates a preparation trigger for copying the complete internal tRE filesystem tree to `/ptemp`. Its measured copy duration is specifically the tRE copy time. The existing timing budget is retained: setup, tRE copy, verification, 15 attempts, handoff, a fixed 30-second preparation margin, and a 15-second handoff lead before estimated erasure. External tOSERK (ERK) is already independent media and is not copied to `/ptemp`.
+The native C++ `techBrute ptemp-plan` subcommand, compiled into the `techbrute` executable (no standalone planner binary) calculates a preparation trigger for copying the complete internal tRE filesystem tree to `/ptemp`. Its measured copy duration is specifically the tRE copy time. The existing timing budget is retained: setup, tRE copy, verification, 15 attempts, handoff, a fixed 30-second preparation margin, and a 15-second handoff lead before estimated erasure. External tOSERK (ERK) is already independent media and is not copied to `/ptemp`.
 
 ```sh
-techbrute-ptemp-plan --erase-at-percent 80 --seconds-per-percent 10 --setup-seconds 10 --copy-seconds 20 --verify-seconds 5 --attempt-seconds 2 --handoff-seconds 5
+sudo techBrute ptemp-plan --erase-at-percent 80 --seconds-per-percent 10 --setup-seconds 10 --copy-seconds 20 --verify-seconds 5 --attempt-seconds 2 --handoff-seconds 5
 ```
 
 This is timing-only: it does not create `/ptemp`, copy tRE, or transfer operation ownership yet. The intended internal-tRE path is a complete tRE filesystem-tree copy followed by verification and controlled handoff; it is not a general live migration of the installed OS. When running from external ERK, no copy is needed and ERK remains on its external device. Percentage and `lsblk` observations do not prove which LBAs are complete or safe to rewrite. Same-device writes remain disabled until a controller can independently guarantee a completed range will not be revisited and a tested recovery-root handoff exists. See [PTEMP_PRESERVATION.md](../docs/PTEMP_PRESERVATION.md).
