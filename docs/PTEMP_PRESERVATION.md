@@ -1,17 +1,35 @@
 # techBrute /ptemp preservation prototype
 
-## Implemented
+## Intended scope
 
-The native C++ `techbrute-ptemp-plan` calculates a preparation trigger from measured durations. It budgets setup, copy, verification, 15 attempts, handoff, a fixed 30-second preparation margin, and a 15-second handoff lead before estimated erasure.
+`/ptemp` is the internal tRE survival path. When techBrute is running from the internal recovery environment (tRE), it prepares a complete copy of the tRE filesystem tree at `/ptemp`, verifies that copy, and hands the active recovery operation to the temporary runtime. This is a filesystem copy and controlled runtime handoff, not a general migration of arbitrary processes from the installed OS.
 
-`required_seconds = setup + copy + verify + (15 * attempt_seconds) + handoff + 30 + 15`
+External tOSERK (ERK) is already independent recovery media. When running from ERK, no ERK copy to `/ptemp` is required; ERK continues running from its external device.
+
+## Timing system
+
+The native C++ `techbrute-ptemp-plan` calculates the preparation trigger from measured durations. It retains the existing timing budget:
+
+`required_seconds = setup + copy_tRE + verify + (15 * attempt_seconds) + handoff + 30 + 15`
 
 `trigger_percent = erase_at_percent - (required_seconds / seconds_per_percent)`
+
+- `setup`: prepare the destination and copy environment.
+- `copy_tRE`: measured time to copy the complete internal tRE filesystem tree.
+- `verify`: verify the copied tree and its required runtime files.
+- `15 * attempt_seconds`: retry budget for candidate `/ptemp` preparation attempts.
+- `handoff`: start the copied recovery runtime and transfer operation ownership.
+- `30`: fixed preparation margin.
+- `15`: handoff must complete at least 15 seconds before estimated erasure of the original tRE installation.
 
 Durations must be conservative measurements from representative runs. Recalculate when measured durations or sanitize rate change. A negative trigger means the estimated window is insufficient.
 
 ## Not implemented; safety blockers
 
-The planner does not create `/ptemp`, write to the target, migrate processes/services, transfer sanitize ownership, or claim successful handoff. `lsblk` observes device topology and availability, not completed LBAs. A percentage-derived offset or successful write/read-back cannot prove that a controller will not revisit a range.
+The planner explicitly models a complete internal tRE copy, not a copy of ERK and not a migration of every system process. It remains a timing planner only: it does not create `/ptemp`, copy files, migrate services, transfer sanitize ownership, or claim successful handoff.
 
-Linux cannot migrate the running kernel or PID 1 by copying files. A live root transition requires a separately bootstrapped initramfs/pivot-root design and explicit service handoffs. Controller-native ATA/NVMe/SCSI sanitize does not generally expose a host-verifiable, monotonic completed-LBA frontier. Same-device writes and migration therefore remain disabled until a device protocol proves the range safe and an independent runtime handoff is implemented and tested. Use a separate physical device or verified RAM-backed runtime otherwise.
+`lsblk` observes device topology and availability, not completed LBAs. A percentage-derived offset or successful write/read-back cannot prove that a controller will not revisit a range. Same-device writes remain disabled until a device protocol independently guarantees that a selected already-sanitized range will not be revisited.
+
+A copied tRE filesystem does not include a second running kernel. A real switch requires a separately bootstrapped recovery initramfs/root and an explicit, tested handoff of the recovery supervisor and sanitize-operation ownership. Copying files alone does not migrate the live kernel or PID 1.
+
+When running from external ERK, continue using the external ERK directly. Do not copy ERK to `/ptemp` and do not sanitize the external recovery device as part of the target-drive operation.
