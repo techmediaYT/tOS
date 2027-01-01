@@ -196,9 +196,12 @@ def assess(root_value: str | Path, public_key_value: str | Path) -> Assessment |
                 inventory_roots.append(rel)
         for raw in raw_mutable:
             rel = _safe_manifest_path(raw) if isinstance(raw, str) else None
-            if rel is None:
+            if rel is None or not any(
+                rel == inventory_root or inventory_root in rel.parents
+                for inventory_root in inventory_roots
+            ):
                 result.checks.append(Check("mutable_path", "critical",
-                                          f"invalid mutable path: {raw!r}"))
+                                          f"invalid or out-of-inventory mutable path: {raw!r}"))
                 critical_failures += 1
             else:
                 mutable_paths.add(rel.as_posix())
@@ -227,6 +230,14 @@ def assess(root_value: str | Path, public_key_value: str | Path) -> Assessment |
         seen.add(rel_text)
         rel = _safe_manifest_path(rel_text)
         assert rel is not None
+        if manifest_format == 2 and not any(
+            rel == inventory_root or inventory_root in rel.parents
+            for inventory_root in inventory_roots
+        ):
+            result.checks.append(Check(rel_text, "critical",
+                                       "manifest file is outside every protected inventory root"))
+            critical_failures += 1
+            continue
         target = root / rel
         # Reject symlinks at every path component; do not follow a manifest
         # outside the candidate installation.
@@ -273,7 +284,15 @@ def assess(root_value: str | Path, public_key_value: str | Path) -> Assessment |
         # listed in the signed manifest or explicitly declared mutable.
         for inventory_root in inventory_roots:
             base = root / inventory_root
-            for current, dirnames, filenames in os.walk(base, topdown=True, followlinks=False):
+            def inventory_walk_error(exc: OSError) -> None:
+                nonlocal critical_failures
+                result.checks.append(Check(str(exc.filename or base), "critical",
+                                           f"cannot enumerate protected inventory: {exc}"))
+                critical_failures += 1
+
+            for current, dirnames, filenames in os.walk(
+                base, topdown=True, onerror=inventory_walk_error, followlinks=False
+            ):
                 current_path = Path(current)
                 for dirname in list(dirnames):
                     candidate = current_path / dirname
