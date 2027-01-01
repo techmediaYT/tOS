@@ -126,9 +126,9 @@ void post_sanitize_disconnect(const fs::path& dev,const std::string& transport){
 namespace techbrute {
 int sanitize(int argc,char**argv){
  if(geteuid()!=0)throw std::runtime_error("sanitize requires root; run with sudo");
- if(argc<3)throw std::runtime_error("usage: sudo techBrute sanitize /dev/sdX [--method auto|crypto|block] [--dry-run|--execute]");
- std::string path=argv[2],method="auto";bool execute=false,safeMode=false;
- for(int i=3;i<argc;i++){std::string a=argv[i];if(a=="--execute")execute=true;else if(a=="--dry-run")execute=false;else if(a=="--safe-mode")safeMode=true;else if(a=="--method"&&i+1<argc)method=argv[++i];else throw std::runtime_error("unknown sanitize option: "+a);}
+ if(argc<3)throw std::runtime_error("usage: sudo techBrute sanitize /dev/sdX [--method auto|crypto|block] [--dry-run|--execute] [--auto-disconnect]");
+ std::string path=argv[2],method="auto";bool execute=false,safeMode=false,autoDisconnect=false;
+ for(int i=3;i<argc;i++){std::string a=argv[i];if(a=="--execute")execute=true;else if(a=="--dry-run")execute=false;else if(a=="--safe-mode")safeMode=true;else if(a=="--auto-disconnect")autoDisconnect=true;else if(a=="--method"&&i+1<argc)method=argv[++i];else throw std::runtime_error("unknown sanitize option: "+a);}
  if(method!="auto"&&method!="crypto"&&method!="block"&&method!="secure-discard")throw std::runtime_error("--method must be auto, crypto, block, or secure-discard");
  std::error_code ec;auto dev=fs::canonical(path,ec);struct stat st{};if(ec||stat(dev.c_str(),&st)||!S_ISBLK(st.st_mode))throw std::runtime_error("target must be an existing whole block device");
  auto inv=run({"lsblk","-P","-b","-o","PATH,TYPE,MODEL,SERIAL,TRAN,RO,MAJ:MIN,SIZE",dev.string()});if(inv.rc)throw std::runtime_error("lsblk failed");
@@ -209,7 +209,7 @@ int sanitize(int argc,char**argv){
   if(chosen=="block"&&!bl)throw std::runtime_error("SCSI device does not advertise a supported SANITIZE erase action; USB flash drives commonly lack this capability");
   desc="SCSI SANITIZE "+chosen+(tran=="usb"?" (USB mass-storage pass-through)":"");
  }
- std::cout<<"Target: "<<dev<<" ("<<model<<")\nSerial: "<<serial<<"\nTransport: "<<tran<<"\nMethod: "<<desc<<"\nThis erases the entire device, including all partitions/namespaces.\n";
+ std::cout<<"Target: "<<dev<<" ("<<model<<")\nSerial: "<<serial<<"\nTransport: "<<tran<<"\nMethod: "<<desc<<"\nThis erases the entire device, including all partitions/namespaces.\n"<<"Automatic USB port power-off: "<<(autoDisconnect?"OPTED IN":"disabled (default)")<<"\n";
  if(!execute){std::cout<<"DRY RUN: no erase command sent. Add --execute and type SANITIZE "<<dev.string()<<" "<<serial<<" to proceed.\n";return 0;}
  std::cerr<<"First confirmation — type exactly SANITIZE "<<dev.string()<<" "<<serial<<":\n> "<<std::flush;std::string confirm;if(!std::getline(std::cin,confirm)||confirm!="SANITIZE "+dev.string()+" "+serial)throw std::runtime_error("device confirmation mismatch; cancelled");
  std::cerr<<"Final confirmation — type exactly: I understand this will permanently erase all data on this drive\n> "<<std::flush;std::string phraseConfirm;if(!std::getline(std::cin,phraseConfirm)||phraseConfirm!="I understand this will permanently erase all data on this drive")throw std::runtime_error("confirmation phrase mismatch; sanitize cancelled");
@@ -218,7 +218,7 @@ int sanitize(int argc,char**argv){
  else if(tran=="sata"||tran=="ata"){start=run({"hdparm","--yes-i-know-what-i-am-doing",chosen=="crypto"?"--sanitize-crypto-scramble":"--sanitize-block-erase",dev.string()});if(start.rc)throw std::runtime_error("ATA sanitize command failed: "+start.out);std::cout<<start.out;wait_ata(dev.string());}
  else{start=run({"sg_sanitize",chosen=="crypto"?"--crypto":"--block","--quick","--wait","--verbose",dev.string()});if(start.rc)throw std::runtime_error("SCSI SANITIZE command failed or did not complete successfully: "+start.out);std::cout<<start.out<<"SCSI SANITIZE command reports completion.\n";}
  std::cout<<"SANITIZE SUCCESS: controller reports completion. Drive left unpartitioned/unformatted. This is not an independent forensic certification of every physical cell.\n";
- post_sanitize_disconnect(dev,tran);
+ if(autoDisconnect) post_sanitize_disconnect(dev,tran);\n else std::cout<<"Automatic disconnection was not enabled; use the operating system safe-removal procedure when ready.\n";
  return 0;
 }
 }
