@@ -66,10 +66,7 @@ root="$(realpath -e "$root")"
 [[ -f "$public_key" && ! -L "$public_key" ]] || { echo "Public key must be a regular non-symlink file" >&2; exit 2; }
 private_key="$(realpath -e "$private_key")"
 public_key="$(realpath -e "$public_key")"
-output_dir="$(dirname "$output")"
-mkdir -p "$output_dir"
-output_dir="$(realpath -e "$output_dir")"
-output="$output_dir/$(basename "$output")"
+output="$(realpath -m "$output")"
 signature="$output.sig"
 
 outside_root() {
@@ -80,6 +77,14 @@ outside_root "$private_key" || { echo "Private key must be outside candidate roo
 outside_root "$public_key" || { echo "Public key must be outside candidate root" >&2; exit 2; }
 outside_root "$output" || { echo "Manifest output must be outside candidate root" >&2; exit 2; }
 outside_root "$signature" || { echo "Signature output must be outside candidate root" >&2; exit 2; }
+
+output_dir="$(dirname "$output")"
+mkdir -p "$output_dir"
+output_dir="$(realpath -e "$output_dir")"
+output="$output_dir/$(basename "$output")"
+signature="$output.sig"
+outside_root "$output" || { echo "Resolved manifest output must be outside candidate root" >&2; exit 2; }
+outside_root "$signature" || { echo "Resolved signature output must be outside candidate root" >&2; exit 2; }
 
 [[ ! -e "$output" && ! -L "$output" && ! -e "$signature" && ! -L "$signature" ]] || {
   echo "Refusing to overwrite an existing manifest or signature" >&2
