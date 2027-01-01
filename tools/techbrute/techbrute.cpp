@@ -223,8 +223,14 @@ static void append_monitor_event(const std::string& imagePath,const std::string&
     char stamp[32]{};
     if(gmtime_r(&now,&utc)) std::strftime(stamp,sizeof(stamp),"%Y-%m-%dT%H:%M:%SZ",&utc);
     const std::string line=std::string(stamp)+" "+message+"\n";
-    (void)write(fd,line.data(),line.size());
-    (void)fsync(fd);
+    std::size_t written=0;
+    while(written<line.size()) {
+        const ssize_t count=write(fd,line.data()+written,line.size()-written);
+        if(count>0) written+=static_cast<std::size_t>(count);
+        else if(count<0&&errno==EINTR) continue;
+        else break;
+    }
+    if(written==line.size()) (void)fsync(fd);
     close(fd);
 }
 static std::string power_event_failure(const std::string& json,const std::string& expectedPort) {
