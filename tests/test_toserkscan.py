@@ -249,6 +249,40 @@ class ToserkscanTests(unittest.TestCase):
         result = assess(self.root, self.key)
         self.assertEqual(result.status, "healthy")
 
+
+    @patch("tools.toserkscan.subprocess.run")
+    def test_v2_duplicate_inventory_roots_are_critical(self, run):
+        run.side_effect = self.verify_ok
+        payload = self.root / "protected/core.bin"
+        payload.parent.mkdir()
+        payload.write_bytes(b"trusted")
+        self.write_v2_manifest([{
+            "path": "protected/core.bin",
+            "sha256": hashlib.sha256(b"trusted").hexdigest(),
+            "critical": True,
+        }])
+        document = json.loads(self.manifest.read_text())
+        document["inventory_roots"] = ["protected", "protected"]
+        self.manifest.write_text(json.dumps(document))
+        result = assess(self.root, self.key)
+        self.assertEqual(result.status, "critical")
+        self.assertTrue(any("inventory_root" == c.name for c in result.checks))
+
+    @patch("tools.toserkscan.subprocess.run")
+    def test_v2_mutable_file_cannot_also_be_hashed(self, run):
+        run.side_effect = self.verify_ok
+        payload = self.root / "protected/core.bin"
+        payload.parent.mkdir()
+        payload.write_bytes(b"trusted")
+        self.write_v2_manifest([{
+            "path": "protected/core.bin",
+            "sha256": hashlib.sha256(b"trusted").hexdigest(),
+            "critical": True,
+        }], ["protected/core.bin"])
+        result = assess(self.root, self.key)
+        self.assertEqual(result.status, "critical")
+        self.assertTrue(any("mutable path must not also appear" in c.detail for c in result.checks))
+
     @patch("tools.toserkscan.subprocess.run")
     def test_v2_symlink_in_inventory_is_critical(self, run):
         run.side_effect = self.verify_ok
