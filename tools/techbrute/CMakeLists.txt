@@ -10,6 +10,13 @@ target_link_libraries(techbrute PRIVATE pam)
 target_compile_options(techbrute PRIVATE -Wall -Wextra -Wpedantic)
 install(TARGETS techbrute RUNTIME DESTINATION bin)
 
+# /ptemp timing planner. This is deliberately non-destructive: it calculates
+# a preparation trigger but does not write to the sanitizing target or migrate
+# the running kernel/process tree.
+add_executable(techbrute-ptemp-plan techbrute-ptemp-plan.cpp)
+target_compile_options(techbrute-ptemp-plan PRIVATE -Wall -Wextra -Wpedantic)
+install(TARGETS techbrute-ptemp-plan RUNTIME DESTINATION bin)
+
 # Electrical telemetry daemon. Hardware sensor paths and safety thresholds
 # are supplied by the administrator; no unsupported sensor is fabricated.
 add_executable(techpowerdetector techpowerdetector.cpp)
@@ -53,9 +60,6 @@ if(Qt6Widgets_FOUND)
     find_package(Qt6 COMPONENTS GuiPrivate QUIET)
     if(TARGET Qt6::WaylandClient AND TARGET Qt6::WaylandClientPrivate AND
        TARGET Qt6::GuiPrivate)
-        # Qt's helper generates both the client bindings and protocol interface
-        # symbols. Do not separately run wayland-scanner private-code here:
-        # that would define the same *_interface symbols twice.
         qt_generate_wayland_protocol_client_sources(techbrute-gui FILES
             ${CMAKE_CURRENT_SOURCE_DIR}/tech-blur-v1.xml
         )

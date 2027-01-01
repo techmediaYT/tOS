@@ -152,6 +152,26 @@ This reads the image with Sleuth Kit `mmls`, reports detected partition start/en
 
 The override requires the exact phrase `I understand the risks of this operation`, PAM authentication for the invoking OS account, and a second PAM authentication for root when the invoking account is not root. A locked root account or unavailable root password fails closed. Passwords are read through a private process input channel in the GUI, verified by PAM, and never written to logs or configuration. The override relaxes techBrute-owned source-mounted, SMART-health, insufficient-capacity, source-identity, output-overwrite, non-empty extraction-destination, and live telemetry/heartbeat/kernel-fault/disconnect stops. Passwords are not written to logs or configuration; terminal echo is disabled for PAM password prompts. The same-physical-device source/destination prohibition remains absolute. The independent techPortBroker `STATUS SAFE` check and its sensor validation/fault latches remain active and cannot be bypassed.
 
+
+### `/ptemp` preservation timing planner (experimental)
+
+A native C++ timing-only prototype is built as `techbrute-ptemp-plan`. It calculates when preparation would need to begin using measured setup, copy, verification, per-attempt and handoff durations. It budgets 15 attempts, a fixed 30-second preparation margin, and requires handoff to complete 15 seconds before the estimated erase time.
+
+Example (all durations are seconds):
+
+```sh
+techbrute-ptemp-plan \
+  --erase-at-percent 80 \
+  --seconds-per-percent 10 \
+  --setup-seconds 10 \
+  --copy-seconds 20 \
+  --verify-seconds 5 \
+  --attempt-seconds 2 \
+  --handoff-seconds 5
+```
+
+This currently calculates a trigger only. It does not create `/ptemp`, write to the sanitizing drive, migrate processes/services, or transfer operation ownership. Percentage and `lsblk` observations do not prove which LBAs are complete or safe to rewrite. Same-device runtime migration remains disabled until a controller can independently guarantee a completed range will not be revisited and a tested initramfs-based root handoff exists. See [PTEMP_PRESERVATION.md](../docs/PTEMP_PRESERVATION.md).
+
 ### Whole-drive sanitize
 
 `techBrute sanitize /dev/sdX --multi-pass` repeats the selected controller-native sanitize operation exactly twice. Pass 2 is issued only after pass 1 has positively reported completion; a command failure, communication loss, timeout, or uncertain completion aborts the sequence without starting another pass. It never switches to host overwrites or a different erase method. `--multi-pass` is categorically refused for the main/system drive before authorization prompts, regardless of `--safe-mode` or `--assume-risk`.\n\n`techBrute sanitize /dev/sdX` operates on the whole physical disk. It defaults to a non-destructive method/capability preview. `--method auto` prefers cryptographic erase when advertised, otherwise controller block erase; `--method crypto` and `--method block` require that exact capability. `--execute` sends the controller sanitize command only after two separate confirmations: the exact `SANITIZE <device-path> <serial>` identity string and the exact phrase `${phrase}`. The command waits for the controller's completion status and reports failure or timeout rather than claiming success. NVMe uses controller-level NVMe Sanitize; ATA uses the ATA Sanitize Device feature set through hdparm; SCSI/SAS and compatible USB mass-storage devices use the SCSI SANITIZE command through sg3_utils, but only when REPORT SUPPORTED OPERATION CODES advertises the selected erase service action. Many USB flash drives do not implement SANITIZE and will be refused. USB bridges that do not pass through SCSI commands are refused. Network/FC bridges, RAID/device-mapper holders, and mounted non-system targets are refused. A single-pass system-drive sanitize triggers the separate warning and authorization flow; `--multi-pass` is always refused for the system drive. There is deliberately no weaker overwrite fallback for SSDs or devices with unknown remapping behaviour. Controller-reported success is not a forensic certification of every physical cell. The drive is left unpartitioned and unformatted.
