@@ -98,8 +98,24 @@ static QStringList distroLogoIds(const QString &label) {
     else if (n.contains(QStringLiteral("rocky"))) ids << QStringLiteral("rocky");
     else if (n.contains(QStringLiteral("alma"))) ids << QStringLiteral("almalinux") << QStringLiteral("alma");
     else if (n.contains(QStringLiteral("oracle"))) ids << QStringLiteral("oraclelinux") << QStringLiteral("oracle");
+    else if (n.contains(QStringLiteral("garuda"))) ids << QStringLiteral("garuda");
+    else if (n.contains(QStringLiteral("mx linux")) || n == QStringLiteral("mx")) ids << QStringLiteral("mx");
+    else if (n.contains(QStringLiteral("void"))) ids << QStringLiteral("void");
+    else if (n.contains(QStringLiteral("solus"))) ids << QStringLiteral("solus");
+    else if (n.contains(QStringLiteral("deepin"))) ids << QStringLiteral("deepin");
+    else if (n.contains(QStringLiteral("bazzite"))) ids << QStringLiteral("bazzite");
+    else if (n.contains(QStringLiteral("nobara"))) ids << QStringLiteral("nobara");
+    else if (n.contains(QStringLiteral("mageia"))) ids << QStringLiteral("mageia");
+    else if (n.contains(QStringLiteral("clear linux"))) ids << QStringLiteral("clear-linux");
     else if (n.contains(QStringLiteral("windows"))) ids << QStringLiteral("windows");
     else if (n.contains(QStringLiteral("tos")) || n.contains(QStringLiteral("tech"))) ids << QStringLiteral("tos");
+
+    // Permit any distro to provide an icon named after its normalized UEFI label.
+    QString normalized = n;
+    normalized.replace(QRegularExpression(QStringLiteral("[^a-z0-9]+")), QStringLiteral("-"));
+    while (normalized.startsWith(QLatin1Char('-'))) normalized.remove(0, 1);
+    while (normalized.endsWith(QLatin1Char('-'))) normalized.chop(1);
+    if (!normalized.isEmpty() && !ids.contains(normalized)) ids << normalized;
     return ids;
 }
 
