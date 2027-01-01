@@ -46,16 +46,21 @@ bool open_hub(const UsbPortInfo& info, int& fd, std::string& error) {
     return true;
 }
 bool get_hub_descriptor(int fd, unsigned port, bool superspeed, std::string& error) {
-    unsigned char descriptor[16]{};
+    unsigned char descriptor[64]{};
     const unsigned char descriptor_type = superspeed ? 0x2A : 0x29;
-    const unsigned char request_length = superspeed ? 12 : 9;
+    // Read the fixed prefix first: hub descriptor length varies with port count
+    // because DeviceRemovable/PortPwrCtrlMask bitmaps grow for larger hubs.
     if (!transfer(fd, 0xA0, 0x06, static_cast<uint16_t>(descriptor_type << 8),
-                  0, descriptor, request_length, error)) return false;
-    if (descriptor[0] < (superspeed ? 10 : 7) || descriptor[1] != descriptor_type) {
-        error = "invalid USB hub descriptor";
+                  0, descriptor, 3, error)) return false;
+    const unsigned length = descriptor[0];
+    const unsigned minimum = superspeed ? 10u : 7u;
+    if (descriptor[1] != descriptor_type || length < minimum || length > sizeof(descriptor)) {
+        error = "invalid or unsupported USB hub descriptor length/type";
         return false;
     }
-    return hub_supports_individual_power(descriptor, descriptor[0], port, error);
+    if (!transfer(fd, 0xA0, 0x06, static_cast<uint16_t>(descriptor_type << 8),
+                  0, descriptor, static_cast<uint16_t>(length), error)) return false;
+    return hub_supports_individual_power(descriptor, length, port, error);
 }
 bool get_status(int fd, unsigned port, bool superspeed,
                 HubPortState& state, std::string& error) {
