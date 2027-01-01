@@ -12,6 +12,7 @@
 #include <string>
 #include <thread>
 #include <poll.h>
+#include <signal.h>
 #include <vector>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -23,14 +24,14 @@
 namespace fs=std::filesystem;
 namespace {
 struct R{int rc;std::string out;};
-R run(std::vector<std::string> a){
+R run(std::vector<std::string> a,std::chrono::milliseconds timeout=std::chrono::seconds(60)){
  int p[2];if(pipe(p))throw std::runtime_error("pipe failed");pid_t c=fork();if(c<0){close(p[0]);close(p[1]);throw std::runtime_error("fork failed");}
- if(!c){dup2(p[1],1);dup2(p[1],2);close(p[0]);close(p[1]);std::vector<char*>v;for(auto&s:a)v.push_back(s.data());v.push_back(nullptr);execvp(v[0],v.data());int e=errno;dprintf(2,"%s: %s\n",a[0].c_str(),strerror(e));_exit(127);}
- close(p[1]);std::string o;char b[4096];bool eof=false,timedOut=false;auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(60);
+ if(!c){setpgid(0,0);dup2(p[1],1);dup2(p[1],2);close(p[0]);close(p[1]);std::vector<char*>v;for(auto&s:a)v.push_back(s.data());v.push_back(nullptr);execvp(v[0],v.data());int e=errno;dprintf(2,"%s: %s\n",a[0].c_str(),strerror(e));_exit(127);}
+ setpgid(c,c);close(p[1]);std::string o;char b[4096];bool eof=false,timedOut=false;auto deadline=std::chrono::steady_clock::now()+timeout;
  while(!eof){
   pollfd fd{p[0],POLLIN|POLLHUP,0};int ready=poll(&fd,1,250);
   if(ready<0&&errno==EINTR)continue;
-  if(ready<0){kill(c,SIGKILL);timedOut=true;break;}
+  if(ready<0){kill(-c,SIGKILL);timedOut=true;break;}
   if(ready>0&&(fd.revents&(POLLIN|POLLHUP|POLLERR))){
    ssize_t n=read(p[0],b,sizeof b);
    if(n>0){if(o.size()<1024*1024)o.append(b,std::min<std::size_t>((std::size_t)n,1024*1024-o.size()));}
@@ -41,7 +42,7 @@ R run(std::vector<std::string> a){
  }
  if(timedOut){while(read(p[0],b,sizeof b)>0){}}
  close(p[0]);int st=0;while(waitpid(c,&st,0)<0&&errno==EINTR){}
- if(timedOut)return{124,o+"\ncommand timed out after 60 seconds; child process was terminated"};
+ if(timedOut)return{124,o+"\ncommand timed out; process group was terminated"};
  return{WIFEXITED(st)?WEXITSTATUS(st):128,o};
 }
 std::string failure_detail(const R& r,const std::string& tool){
@@ -257,7 +258,7 @@ int sanitize(int argc,char**argv){
   R start;
   if(tran=="nvme"){start=run({"nvme","sanitize",controller,std::string("--sanact=")+(chosen=="crypto"?"4":"2")});if(start.rc)throw drive_lost("NVMe sanitize command returned status "+std::to_string(start.rc)+": "+failure_detail(start,"nvme"));std::cout<<start.out;wait_nvme(controller,pass);}
   else if(tran=="sata"||tran=="ata"){start=run({"hdparm","--yes-i-know-what-i-am-doing",chosen=="crypto"?"--sanitize-crypto-scramble":"--sanitize-block-erase",dev.string()});if(start.rc)throw drive_lost("ATA sanitize command returned status "+std::to_string(start.rc)+": "+failure_detail(start,"hdparm"));std::cout<<start.out;wait_ata(dev.string(),pass);}
-  else{start=run({"sg_sanitize",chosen=="crypto"?"--crypto":"--block","--quick","--wait","--verbose",dev.string()});if(start.rc)throw drive_lost("SCSI SANITIZE command returned status "+std::to_string(start.rc)+": "+failure_detail(start,"sg_sanitize"));std::cout<<start.out<<"SCSI SANITIZE pass "<<pass<<" reports completion.\n";}
+  else{start=run({"sg_sanitize",chosen=="crypto"?"--crypto":"--block","--quick","--wait","--verbose",dev.string()},std::chrono::hours(24));if(start.rc)throw drive_lost("SCSI SANITIZE command returned status "+std::to_string(start.rc)+": "+failure_detail(start,"sg_sanitize"));std::cout<<start.out<<"SCSI SANITIZE pass "<<pass<<" reports completion.\n";}
  }
  std::cout<<"SANITIZE SUCCESS: all "<<passes<<" controller-reported pass(es) completed. Drive left unpartitioned/unformatted. This is not an independent forensic certification of every physical cell.\n";
  if(autoDisconnect) post_sanitize_disconnect(dev,tran);
