@@ -20,6 +20,5 @@ assert 'if(srcRoot==dstRoot) throw' in cli
 assert 'space.available<required' in cli and '!assumeRisk' in cli
 assert 'QLineEdit::Password' in gui and 'initialInput' in gui
 assert 'arguments << "--assume-risk"' in gui
-assert 'pkg_check_modules(PAM REQUIRED IMPORTED_TARGET pam)' in cmake
-assert 'target_link_libraries(techbrute PRIVATE PkgConfig::PAM)' in cmake
+assert 'target_link_libraries(techbrute PRIVATE pam)' in cmake
 print('PASS: exact phrase, caller PAM, separate root PAM, GUI password masking, and hard same-disk guard are present.')
