@@ -1,16 +1,14 @@
 #include "techportbroker_hardware.h"
-#include <algorithm>
-#include <chrono>\n#include <cstdio>
+#include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <fcntl.h>
 #include <linux/usbdevice_fs.h>
 #include <regex>
-#include <sstream>
 #include <sys/ioctl.h>
 #include <thread>
 #include <unistd.h>
-#include <vector>
 
 namespace fs = std::filesystem;
 namespace techport {
@@ -33,7 +31,7 @@ bool transfer(int fd, uint8_t type, uint8_t request, uint16_t value,
     control.wLength = length;
     control.timeout = 1200;
     control.data = data;
-    int result = ioctl(fd, USBDEVFS_CONTROL, &control);
+    const int result = ioctl(fd, USBDEVFS_CONTROL, &control);
     if (result < 0 || (length && result != length)) {
         error = "USB hub control transfer failed";
         return false;
@@ -47,21 +45,23 @@ bool open_hub(const UsbPortInfo& info, int& fd, std::string& error) {
     if (fd < 0) { error = "cannot open parent USB hub through usbfs"; return false; }
     return true;
 }
-bool get_hub_descriptor(int fd, unsigned port, std::string& error) {
+bool get_hub_descriptor(int fd, unsigned port, bool superspeed, std::string& error) {
     unsigned char descriptor[16]{};
-    // USB 2.0 hub descriptor. USB 3.x hubs use a different descriptor and are
-    // deliberately rejected until their descriptor/port-status semantics are
-    // independently covered by tests.
-    if (!transfer(fd, 0xA0, 0x06, 0x2900, 0, descriptor, 9, error)) return false;
-    if (descriptor[0] < 7 || descriptor[1] != 0x29) {
-        error = "invalid USB 2.0 hub descriptor"; return false;
+    const unsigned char descriptor_type = superspeed ? 0x2A : 0x29;
+    const unsigned char request_length = superspeed ? 12 : 9;
+    if (!transfer(fd, 0xA0, 0x06, static_cast<uint16_t>(descriptor_type << 8),
+                  0, descriptor, request_length, error)) return false;
+    if (descriptor[0] < (superspeed ? 10 : 7) || descriptor[1] != descriptor_type) {
+        error = "invalid USB hub descriptor";
+        return false;
     }
     return hub_supports_individual_power(descriptor, descriptor[0], port, error);
 }
-bool get_status(int fd, unsigned port, HubPortState& state, std::string& error) {
+bool get_status(int fd, unsigned port, bool superspeed,
+                HubPortState& state, std::string& error) {
     unsigned char data[4]{};
     if (!transfer(fd, 0xA3, 0x00, 0, static_cast<uint16_t>(port), data, 4, error)) return false;
-    return decode_port_status(data, sizeof(data), state, error);
+    return decode_port_status(data, sizeof(data), state, error, superspeed);
 }
 }
 bool resolve_usb_port(const std::string& port, UsbPortInfo& out, std::string& error,
@@ -69,34 +69,43 @@ bool resolve_usb_port(const std::string& port, UsbPortInfo& out, std::string& er
     static const std::regex valid(R"(^[0-9]+-[0-9]+(\.[0-9]+)*$)");
     if (!std::regex_match(port, valid)) { error = "invalid Linux USB port path"; return false; }
     std::error_code ec;
-    fs::path device = fs::canonical(fs::path(sysfs_root) / "bus/usb/devices" / port, ec);
+    const fs::path device = fs::canonical(fs::path(sysfs_root) / "bus/usb/devices" / port, ec);
     if (ec || !fs::is_directory(device)) { error = "USB port is not present in sysfs"; return false; }
-    fs::path hub = device.parent_path();
+    const fs::path hub = device.parent_path();
     const std::string leaf = device.filename().string();
     const auto separator = leaf.find_last_of(".-");
     if (separator == std::string::npos || separator + 1 >= leaf.size()) {
-        error = "cannot determine parent hub port number"; return false;
+        error = "cannot determine parent hub port number";
+        return false;
     }
     unsigned port_number = 0;
     try { port_number = static_cast<unsigned>(std::stoul(leaf.substr(separator + 1))); }
     catch (...) { error = "invalid USB downstream port number"; return false; }
-    unsigned bus = 0, address = 0;
-    unsigned protocol = 0;\n    if (!read_uint(hub / "bDeviceProtocol", protocol)) protocol = 0;\n    if (!read_uint(hub / "busnum", bus) || !read_uint(hub / "devnum", address) || !bus || !address) {
-        error = "parent hub bus/device address is unavailable"; return false;
+    unsigned bus = 0, address = 0, protocol = 0;
+    if (!read_uint(hub / "bDeviceProtocol", protocol)) protocol = 0;
+    if (!read_uint(hub / "busnum", bus) || !read_uint(hub / "devnum", address) || !bus || !address) {
+        error = "parent hub bus/device address is unavailable";
+        return false;
     }
     out.device_sysfs = device.string();
     out.hub_sysfs = hub.string();
     out.hub_port = port_number;
     out.bus = bus;
-    out.device = address;\n    out.superspeed = protocol == 3;
+    out.device = address;
+    out.superspeed = protocol == 3;
     return true;
 }
 bool hub_supports_individual_power(const unsigned char* descriptor, std::size_t length,
                                    unsigned port, std::string& error) {
-    if (!descriptor || length < 7 || descriptor[0] > length || descriptor[1] != 0x29) {
-        error = "invalid USB hub descriptor"; return false;
+    if (!descriptor || length < 7 || descriptor[0] > length ||
+        (descriptor[1] != 0x29 && descriptor[1] != 0x2A)) {
+        error = "invalid USB hub descriptor";
+        return false;
     }
-    if (port == 0 || port > descriptor[2]) { error = "downstream port is outside hub descriptor range"; return false; }
+    if (port == 0 || port > descriptor[2]) {
+        error = "downstream port is outside hub descriptor range";
+        return false;
+    }
     const unsigned characteristics = static_cast<unsigned>(descriptor[3]) |
                                      (static_cast<unsigned>(descriptor[4]) << 8);
     const unsigned switching = characteristics & 0x3u;
@@ -109,7 +118,7 @@ bool hub_supports_individual_power(const unsigned char* descriptor, std::size_t 
     return true;
 }
 bool decode_port_status(const unsigned char* data, std::size_t length,
-                        HubPortState& state, std::string& error) {
+                        HubPortState& state, std::string& error, bool superspeed) {
     if (!data || length < 4) { error = "short USB hub port-status response"; return false; }
     const unsigned status = static_cast<unsigned>(data[0]) |
                             (static_cast<unsigned>(data[1]) << 8);
@@ -123,7 +132,7 @@ bool inspect_usb_port(const UsbPortInfo& info, HubPortState& state, std::string&
     int fd = -1;
     if (!open_hub(info, fd, error)) return false;
     const bool descriptor_ok = get_hub_descriptor(fd, info.hub_port, info.superspeed, error);
-    const bool status_ok = descriptor_ok && get_status(fd, info.hub_port, state, error);
+    const bool status_ok = descriptor_ok && get_status(fd, info.hub_port, info.superspeed, state, error);
     close(fd);
     return status_ok;
 }
@@ -140,37 +149,48 @@ bool set_usb_port_power(const UsbPortInfo& info, bool enabled, std::string& erro
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
         HubPortState state{};
         do {
-            if (!get_status(fd, info.hub_port, state, error)) { ok = false; break; }
+            if (!get_status(fd, info.hub_port, info.superspeed, state, error)) { ok = false; break; }
             if (state.powered == enabled) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         } while (std::chrono::steady_clock::now() < deadline);
-        if (ok && state.powered != enabled) { error = "USB hub did not confirm requested port-power state"; ok = false; }
-        if (ok && state.overcurrent) { error = "hub reports overcurrent after port-power operation"; ok = false; }
+        if (ok && state.powered != enabled) {
+            error = "USB hub did not confirm requested port-power state";
+            ok = false;
+        }
+        if (ok && state.overcurrent) {
+            error = "hub reports overcurrent after port-power operation";
+            ok = false;
+        }
     }
     close(fd);
     return ok;
 }
 bool reset_usb_port(const UsbPortInfo& info, std::string& error) {
+    if (info.superspeed) {
+        error = "USB 3.x warm-reset operation is not enabled by this backend";
+        return false;
+    }
     int fd = -1;
     if (!open_hub(info, fd, error)) return false;
-    bool ok = get_hub_descriptor(fd, info.hub_port, info.superspeed, error);
+    bool ok = get_hub_descriptor(fd, info.hub_port, false, error);
     HubPortState state{};
-    if (ok) ok = get_status(fd, info.hub_port, state, error);
+    if (ok) ok = get_status(fd, info.hub_port, false, state, error);
     if (ok && (!state.powered || !state.connected || state.overcurrent)) {
         error = "port must be powered, connected and free of overcurrent before reset";
         ok = false;
     }
     if (ok) ok = transfer(fd, 0x23, 0x03, 0x0004,
-                         static_cast<uint16_t>(info.hub_port), nullptr, 0, error);
+                          static_cast<uint16_t>(info.hub_port), nullptr, 0, error);
     if (ok) {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
         do {
-            if (!get_status(fd, info.hub_port, state, error)) { ok = false; break; }
+            if (!get_status(fd, info.hub_port, false, state, error)) { ok = false; break; }
             if (!state.resetting) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         } while (std::chrono::steady_clock::now() < deadline);
         if (ok && (state.resetting || !state.connected || !state.powered || state.overcurrent)) {
-            error = "hub did not confirm a safe, completed port reset"; ok = false;
+            error = "hub did not confirm a safe, completed port reset";
+            ok = false;
         }
     }
     close(fd);
