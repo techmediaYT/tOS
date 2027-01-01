@@ -70,7 +70,7 @@ int sanitize(int argc,char**argv){
  auto rootdev=root.out.substr(0,root.out.find_first_of("\r\n"));
  auto ta=run({"lsblk","-s","-nrpo","MAJ:MIN",dev.string()});auto ra=run({"lsblk","-s","-nrpo","MAJ:MIN",rootdev});if(ta.rc||ra.rc)throw std::runtime_error("cannot resolve physical ancestry; refusing sanitize");
  std::istringstream ti(ta.out),ri(ra.out);std::vector<std::string> ids;std::string id;while(ti>>id)ids.push_back(id);bool systemTarget=false;while(ri>>id)if(std::find(ids.begin(),ids.end(),id)!=ids.end())systemTarget=true;
- if(systemTarget)std::cerr<<"WARNING: this is the running system drive. Sanitizing it can immediately crash or permanently destroy this OS.\\n";
+ if(systemTarget){std::cerr<<"WARNING: this is the running system/root device. Sanitizing it can immediately crash or permanently destroy this OS.\\n";if(execute&&!authorize_system_sanitize(safeMode))throw std::runtime_error("system drive authorization failed; sanitize cancelled");}
  auto mp=run({"lsblk","-nrpo","MOUNTPOINT",dev.string()});if(mp.rc)throw std::runtime_error("cannot verify mount state");std::istringstream mi(mp.out);std::string ml;while(std::getline(mi,ml))if(!ml.empty()&&!systemTarget)throw std::runtime_error("target or a child partition is mounted; unmount all partitions first");
  auto holders=fs::path("/sys/class/block")/dev.filename()/"holders";if(fs::exists(holders)&&fs::directory_iterator(holders)!=fs::directory_iterator()&&!systemTarget)throw std::runtime_error("target has active RAID/device-mapper holders");
  std::string controller=dev.string(),chosen,desc;
