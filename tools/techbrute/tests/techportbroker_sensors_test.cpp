@@ -48,7 +48,10 @@ int main() {
     write(iv,"5000"); write(shortflag,"1");
     assert(!safe());
     write(shortflag,"0");
-    std::string invalid="[port 1-2.3]\noutgoing_voltage_mv=/etc/passwd\n";
+    std::string invalid=cfg;
+    const auto path_pos=invalid.find(ov.string());
+    assert(path_pos!=std::string::npos);
+    invalid.replace(path_pos,ov.string().size(),"/etc/passwd");
     write(config,invalid); chmod(config.c_str(),0644);
     assert(!safe());
     fs::remove_all(root);
