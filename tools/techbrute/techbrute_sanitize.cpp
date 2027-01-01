@@ -48,25 +48,28 @@ bool scsi_sanitize_supported(const std::string&d,int sa){
  auto r=run({"sg_opcodes","--opcode=0x48","--sa="+std::to_string(sa),d});
  return r.rc==0 && r.out.find("Command supported")!=std::string::npos;
 }
-void wait_nvme(const std::string&d){
+void wait_nvme(const std::string&d,int pass){
+ bool sawInProgress=false;
  auto end=std::chrono::steady_clock::now()+std::chrono::hours(24);
  for(;;){auto r=run({"nvme","sanitize-log","-H",d});std::smatch m;
   if(r.rc)throw drive_lost(failure_detail(r,"nvme"));
   if(!std::regex_search(r.out,m,std::regex(R"(Sanitize Status\s*\(SSTAT\)\s*:\s*0x([0-9a-fA-F]+))",std::regex::icase)))
    throw drive_lost("nvme sanitize-log returned no recognizable SSTAT field: "+failure_detail(r,"nvme"));
-  int s=std::stoi(m[1],nullptr,16);if((s&7)==1){std::cout<<"NVMe reports sanitize complete (SSTAT=0x"<<std::hex<<s<<std::dec<<").\n";return;}
-  if((s&7)==3)throw std::runtime_error("NVMe reports sanitize failure");
+  int s=std::stoi(m[1],nullptr,16);int state=s&7;if(state==2)sawInProgress=true;if(state==1&&sawInProgress){std::cout<<"NVMe reports sanitize pass "<<pass<<" complete (SSTAT=0x"<<std::hex<<s<<std::dec<<").\n";return;}
+  if(state==3)throw std::runtime_error("NVMe reports sanitize failure");
   if(std::chrono::steady_clock::now()>end)throw std::runtime_error("NVMe sanitize timed out; device may still be sanitizing");
-  std::cout<<"NVMe sanitize in progress; checking again in 10 seconds.\n";std::this_thread::sleep_for(std::chrono::seconds(10));
+  std::cout<<"NVMe sanitize pass "<<pass<<" in progress; checking again in 1 second.\n";std::this_thread::sleep_for(std::chrono::seconds(1));
  }
 }
-void wait_ata(const std::string&d){
+void wait_ata(const std::string&d,int pass){
+ bool sawInProgress=false;
  auto end=std::chrono::steady_clock::now()+std::chrono::hours(24);
  for(;;){auto r=run({"hdparm","--sanitize-status",d});auto s=low(r.out);if(r.rc)throw drive_lost(failure_detail(r,"hdparm"));
-  if(s.find("last sanitize operation completed without error")!=s.npos){std::cout<<"ATA reports sanitize completed without error.\n";return;}
+  if(s.find("sanitize operation in progress")!=s.npos||s.find("sanitize in progress")!=s.npos)sawInProgress=true;
+  if(s.find("last sanitize operation completed without error")!=s.npos&&sawInProgress){std::cout<<"ATA reports sanitize pass "<<pass<<" completed without error.\n";return;}
   if(s.find("sanitize operation failed")!=s.npos)throw std::runtime_error("ATA reports sanitize failure: "+r.out);
   if(std::chrono::steady_clock::now()>end)throw std::runtime_error("ATA sanitize timed out; device may still be sanitizing");
-  std::cout<<"ATA sanitize in progress; checking again in 10 seconds.\n";std::this_thread::sleep_for(std::chrono::seconds(10));
+  std::cout<<"ATA sanitize pass "<<pass<<" in progress; checking again in 1 second.\n";std::this_thread::sleep_for(std::chrono::seconds(1));
  }
 }
 // Resolve the USB downstream port from sysfs. The broker revalidates topology,
@@ -126,9 +129,9 @@ void post_sanitize_disconnect(const fs::path& dev,const std::string& transport){
 namespace techbrute {
 int sanitize(int argc,char**argv){
  if(geteuid()!=0)throw std::runtime_error("sanitize requires root; run with sudo");
- if(argc<3)throw std::runtime_error("usage: sudo techBrute sanitize /dev/sdX [--method auto|crypto|block] [--dry-run|--execute] [--auto-disconnect]");
- std::string path=argv[2],method="auto";bool execute=false,safeMode=false,autoDisconnect=false;
- for(int i=3;i<argc;i++){std::string a=argv[i];if(a=="--execute")execute=true;else if(a=="--dry-run")execute=false;else if(a=="--safe-mode")safeMode=true;else if(a=="--auto-disconnect")autoDisconnect=true;else if(a=="--method"&&i+1<argc)method=argv[++i];else throw std::runtime_error("unknown sanitize option: "+a);}
+ if(argc<3)throw std::runtime_error("usage: sudo techBrute sanitize /dev/sdX [--method auto|crypto|block] [--dry-run|--execute] [--auto-disconnect] [--multi-pass (two passes)]");
+ std::string path=argv[2],method="auto";bool execute=false,safeMode=false,autoDisconnect=false,multiPass=false;
+ for(int i=3;i<argc;i++){std::string a=argv[i];if(a=="--execute")execute=true;else if(a=="--dry-run")execute=false;else if(a=="--safe-mode")safeMode=true;else if(a=="--auto-disconnect")autoDisconnect=true;else if(a=="--multi-pass")multiPass=true;else if(a=="--method"&&i+1<argc)method=argv[++i];else throw std::runtime_error("unknown sanitize option: "+a);}
  if(method!="auto"&&method!="crypto"&&method!="block"&&method!="secure-discard")throw std::runtime_error("--method must be auto, crypto, block, or secure-discard");
  std::error_code ec;auto dev=fs::canonical(path,ec);struct stat st{};if(ec||stat(dev.c_str(),&st)||!S_ISBLK(st.st_mode))throw std::runtime_error("target must be an existing whole block device");
  auto inv=run({"lsblk","-P","-b","-o","PATH,TYPE,MODEL,SERIAL,TRAN,RO,MAJ:MIN,SIZE",dev.string()});if(inv.rc)throw std::runtime_error("lsblk failed");
@@ -145,6 +148,7 @@ int sanitize(int argc,char**argv){
  auto rootdev=root.out.substr(0,root.out.find_first_of("\r\n"));
  auto ta=run({"lsblk","-s","-nrpo","MAJ:MIN",dev.string()});auto ra=run({"lsblk","-s","-nrpo","MAJ:MIN",rootdev});if(ta.rc||ra.rc)throw std::runtime_error("cannot resolve physical ancestry; refusing sanitize");
  std::istringstream ti(ta.out),ri(ra.out);std::vector<std::string> ids;std::string id;while(ti>>id)ids.push_back(id);bool systemTarget=false;while(ri>>id)if(std::find(ids.begin(),ids.end(),id)!=ids.end())systemTarget=true;
+ if(systemTarget&&multiPass)throw std::runtime_error("OPERATION FORBIDDEN: --multi-pass is prohibited on the main/system drive. This restriction cannot be overridden.");
  if(systemTarget){
   auto exeSource=run({"findmnt","-n","-o","SOURCE","-T","/proc/self/exe"});
   bool bruteOnTarget=false;
@@ -209,15 +213,19 @@ int sanitize(int argc,char**argv){
   if(chosen=="block"&&!bl)throw std::runtime_error("SCSI device does not advertise a supported SANITIZE erase action; USB flash drives commonly lack this capability");
   desc="SCSI SANITIZE "+chosen+(tran=="usb"?" (USB mass-storage pass-through)":"");
  }
- std::cout<<"Target: "<<dev<<" ("<<model<<")\nSerial: "<<serial<<"\nTransport: "<<tran<<"\nMethod: "<<desc<<"\nThis erases the entire device, including all partitions/namespaces.\n"<<"Automatic USB port power-off: "<<(autoDisconnect?"OPTED IN":"disabled (default)")<<"\n";
+ std::cout<<"Target: "<<dev<<" ("<<model<<")\nSerial: "<<serial<<"\nTransport: "<<tran<<"\nMethod: "<<desc<<"\nPasses: "<<(multiPass?2:1)<<"\nThis erases the entire device, including all partitions/namespaces.\n"<<"Automatic USB port power-off: "<<(autoDisconnect?"OPTED IN":"disabled (default)")<<"\n";
  if(!execute){std::cout<<"DRY RUN: no erase command sent. Add --execute and type SANITIZE "<<dev.string()<<" "<<serial<<" to proceed.\n";return 0;}
  std::cerr<<"First confirmation — type exactly SANITIZE "<<dev.string()<<" "<<serial<<":\n> "<<std::flush;std::string confirm;if(!std::getline(std::cin,confirm)||confirm!="SANITIZE "+dev.string()+" "+serial)throw std::runtime_error("device confirmation mismatch; cancelled");
  std::cerr<<"Final confirmation — type exactly: I understand this will permanently erase all data on this drive\n> "<<std::flush;std::string phraseConfirm;if(!std::getline(std::cin,phraseConfirm)||phraseConfirm!="I understand this will permanently erase all data on this drive")throw std::runtime_error("confirmation phrase mismatch; sanitize cancelled");
- R start;
- if(tran=="nvme"){start=run({"nvme","sanitize",controller,std::string("--sanact=")+(chosen=="crypto"?"4":"2")});if(start.rc)throw std::runtime_error("NVMe sanitize command failed: "+start.out);std::cout<<start.out;wait_nvme(controller);}
- else if(tran=="sata"||tran=="ata"){start=run({"hdparm","--yes-i-know-what-i-am-doing",chosen=="crypto"?"--sanitize-crypto-scramble":"--sanitize-block-erase",dev.string()});if(start.rc)throw std::runtime_error("ATA sanitize command failed: "+start.out);std::cout<<start.out;wait_ata(dev.string());}
- else{start=run({"sg_sanitize",chosen=="crypto"?"--crypto":"--block","--quick","--wait","--verbose",dev.string()});if(start.rc)throw std::runtime_error("SCSI SANITIZE command failed or did not complete successfully: "+start.out);std::cout<<start.out<<"SCSI SANITIZE command reports completion.\n";}
- std::cout<<"SANITIZE SUCCESS: controller reports completion. Drive left unpartitioned/unformatted. This is not an independent forensic certification of every physical cell.\n";
+ const int passes=multiPass?2:1;
+ for(int pass=1;pass<=passes;++pass){
+  std::cout<<"Starting sanitize pass "<<pass<<" of "<<passes<<" using the same controller-native method.\n";
+  R start;
+  if(tran=="nvme"){start=run({"nvme","sanitize",controller,std::string("--sanact=")+(chosen=="crypto"?"4":"2")});if(start.rc)throw std::runtime_error("NVMe sanitize pass "+std::to_string(pass)+" command failed: "+failure_detail(start,"nvme"));std::cout<<start.out;wait_nvme(controller,pass);}
+  else if(tran=="sata"||tran=="ata"){start=run({"hdparm","--yes-i-know-what-i-am-doing",chosen=="crypto"?"--sanitize-crypto-scramble":"--sanitize-block-erase",dev.string()});if(start.rc)throw std::runtime_error("ATA sanitize pass "+std::to_string(pass)+" command failed: "+failure_detail(start,"hdparm"));std::cout<<start.out;wait_ata(dev.string(),pass);}
+  else{start=run({"sg_sanitize",chosen=="crypto"?"--crypto":"--block","--quick","--wait","--verbose",dev.string()});if(start.rc)throw std::runtime_error("SCSI SANITIZE pass "+std::to_string(pass)+" failed or did not complete successfully: "+failure_detail(start,"sg_sanitize"));std::cout<<start.out<<"SCSI SANITIZE pass "<<pass<<" reports completion.\n";}
+ }
+ std::cout<<"SANITIZE SUCCESS: all "<<passes<<" controller-reported pass(es) completed. Drive left unpartitioned/unformatted. This is not an independent forensic certification of every physical cell.\n";
  if(autoDisconnect) post_sanitize_disconnect(dev,tran);
  else std::cout<<"Automatic disconnection was not enabled; use the operating system safe-removal procedure when ready.\n";
  return 0;
