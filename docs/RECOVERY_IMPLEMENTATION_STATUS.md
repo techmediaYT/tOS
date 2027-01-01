@@ -8,8 +8,7 @@ This file separates code that exists in the repository from the target architect
 
 ## Implemented in the repository
 
-- tools/toserkscan.py: read-only assessor for candidate tOS roots that have already been mounted by a trusted environment.
-- Optional `--discover-mounted` mode enumerates already-mounted non-pseudo filesystems with findmnt.
+- `tools/toserkscan/`: native C++17 / Qt 6 Core scanner, built as the `toserkscan` executable.
 - `--scan-disks` enumerates block devices/partitions with lsblk, inspects existing mounts, and temporarily mounts allowlisted filesystem types read-only to discover GNU/Linux roots. ext2/3/4 use `noload`, XFS uses `norecovery`, and Btrfs uses `nologreplay`; cleanup attempts to unmount every temporary mount.
 - Distribution discovery reads `/etc/os-release` or `/usr/lib/os-release` without executing target files. It separately recognizes tOS and detects tDE from the baked-image marker or installed `techcompositor.desktop` session files.
 - Reinstall eligibility is reported as available only for tOS. Other GNU/Linux distributions explicitly report reinstall unavailable; discovery does not authorize or execute reinstall.
@@ -17,13 +16,13 @@ This file separates code that exists in the repository from the target architect
 - Critical listed-file failures produce a critical assessment; non-critical listed-file failures produce degraded.
 - Format 2 requires explicit `critical_paths`: each declared essential system file must be present in the signed manifest and marked critical. Missing entries or attempts to downgrade them are critical failures.
 - Format 2 checks a closed-world inventory: unlisted files, symlinks, special files, unreadable subtrees, missing inventory roots, and missing declared mutable files are critical failures.
-- JSON output and distinct process exit codes are available for automation.
+- JSON output is available for automation. The native CLI supports `--scan-disks` and `--identify-root`.
 - Assessment results now include a non-authorizing startup recommendation: healthy → Manual Maintenance; degraded → Manual Maintenance with warning; critical → Emergency Recovery diagnostics-only. No recovery writes are exposed by this decision layer.
-- The assessor rejects symlinked path components for the candidate root, release marker, manifest, signature, trusted public key, and listed payload files. Manifest paths must use canonical relative POSIX syntax.
+- The native scanner rejects symlinked candidate manifest and payload paths and validates manifest relative paths. Its filesystem traversal and file-open sequence still needs fd-relative hardening against concurrent TOCTOU replacement.
 - `tools/toserkscan-manifest`: Bash release helper that generates a format-2 closed-world inventory, verifies the supplied public/private key pair matches, enforces private-key file permissions, rejects symlinks/special files and missing critical files, and creates a detached OpenSSL signature. It never copies the private key.
-- Unit tests cover signature/hash behavior and symlink/path rejection cases.
-- A GitHub Actions workflow runs scanner unit tests, CLI help, and an integration test that generates a signed format-2 manifest, verifies its signature, assesses the generated candidate as healthy, and rejects symlinks/missing critical files.
-- Latest verified tOSERK scanner workflow: run 530 passed (commit `426c44cf501a59550e706c380b001cefdbaf533d`); it includes mounted-filesystem discovery tests.
+- Native shell integration tests cover distro identification, tDE markers, reinstall eligibility, and signed-manifest assessment.
+- GitHub Actions configures and compiles the C++ scanner, runs native identification tests, checks CLI help, and runs the signed-manifest integration test.
+- Native C++ scanner build and tests are pending CI verification.
 
 ## Not implemented or not verified
 
@@ -40,11 +39,11 @@ This file separates code that exists in the repository from the target architect
 
 ## Safety and trust limitations
 
-- The scanner does not repair, write, erase, or certify an installation. `--scan-disks` does create temporary read-only mount entries and attempts to remove them after inspection; a cleanup failure is surfaced as a critical warning.
+- The scanner does not repair, write, erase, or certify an installation. `--scan-disks` creates temporary read-only mount entries and attempts to remove them after inspection; a cleanup failure is surfaced as a critical warning.
 - The manifest generator is a release-time helper only. No official tOS release manifest or production release-signing pipeline has been created yet.
 - It must run from a separately trusted tOSERK environment with a public key provisioned independently of the candidate installation. A key stored only inside the candidate root is not a trust anchor.
 - A healthy result means only that the checks defined by the supplied signed manifest passed. It is not proof that the OS is malware-free or vulnerability-free.
-- The prototype still performs some path validation and subsequent file opens as separate operations. It is not yet hardened against every concurrent path-replacement/TOCTOU race; production use requires descriptor-relative traversal with `O_NOFOLLOW` and stable file descriptors.
+- The native scanner still performs some path validation and subsequent file opens as separate operations. It is not yet hardened against every concurrent path-replacement/TOCTOU race; production use requires descriptor-relative traversal with `O_NOFOLLOW` and stable file descriptors.
 - Format 1 manifests are always degraded. Format 2 can detect modifications to every listed critical system file and unexpected files within declared inventory roots, but only if the trusted release process supplies a complete and correct signed inventory. Do not use the current prototype as authorization for destructive repair, automatic boot, or network unlock.
 - If signature verification is unavailable, the manifest or key is missing, or a critical check fails, the candidate must remain untrusted. No override should turn that result into trusted status.
 
