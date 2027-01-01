@@ -167,7 +167,7 @@ static VOID draw_menu(EFI_SYSTEM_TABLE *st, UINTN selected, UINTN first) {
         SPrint(line, sizeof(line), L"%s  %s",
                index == selected ? L">" : L" ", gOptions[index].description);
         if (index == selected)
-            fill_rect(24, 150 + row * 34, 720, 29, 54, 43, 76);
+            fill_rect(24, 150 + row * 19, 720, 18, 54, 43, 76);
         print_at(st, 5, 8 + row, line);
     }
     if (gOptionCount > MAX_VISIBLE)
