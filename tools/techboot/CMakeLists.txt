@@ -48,7 +48,7 @@ if(TECHBOOT_BUILD_UEFI)
         COMMAND ${TECHBOOT_OBJCOPY}
             -j .text -j .sdata -j .data -j .dynamic -j .dynsym
             -j .rel -j .rela -j .reloc
-            --target=efi-app-x86_64 ${UEFI_ELF} ${UEFI_IMAGE}
+            -O efi-app-x86_64 ${UEFI_ELF} ${UEFI_IMAGE}
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/uefi/techboot_uefi.c
         VERBATIM
         COMMENT "Building native x86_64 UEFI application techBoot.efi"
