@@ -26,7 +26,10 @@ Result command(const std::vector<std::string>& a) {
 std::string field(const std::string& s,const std::string& key){auto p=s.find(key+"=\"");if(p==s.npos)return{};p+=key.size()+2;auto e=s.find('"',p);return e==s.npos?"":s.substr(p,e-p);}
 }
 namespace techbrute {
-bool authorize_system_sanitize(){
+bool authorize_system_sanitize(bool safeMode){
+ std::cerr<<"Are you CERTAIN you want to continue? [type YES to continue; anything else cancels]: "<<std::flush;
+ std::string certainty;if(!std::getline(std::cin,certainty)||certainty!="YES"){std::cerr<<"Certainty confirmation declined; cancelled.\n";return false;}
+ if(safeMode){std::cerr<<"--safe-mode: Are you CERTAIN you want to continue? [type YES again]: "<<std::flush;std::string second;if(!std::getline(std::cin,second)||second!="YES"){std::cerr<<"Second certainty confirmation declined; cancelled.\n";return false;}}
  constexpr const char* phrase="I understand this will permanently erase the system drive";
  std::cerr<<"SYSTEM STORAGE DESTRUCTION OVERRIDE. This may destroy the running OS and cause immediate data loss.\nType exactly: "<<phrase<<"\n> "<<std::flush;
  std::string typed;if(!std::getline(std::cin,typed)||typed!=phrase){std::cerr<<"Phrase mismatch; cancelled.\n";return false;}
@@ -57,13 +60,14 @@ int sanitize_partition(const std::string& path,int argc,char** argv){
  auto rootAnc=command({"lsblk","-s","-nrpo","PATH",rootPath});
  if(rootAnc.rc)throw std::runtime_error("cannot resolve running system ancestry");
  bool systemTarget=false;std::istringstream ra(rootAnc.out);std::string x;while(ra>>x)if(x==path||x=="/dev/"+parent)systemTarget=true;
- if(systemTarget){std::cerr<<"WARNING: selected partition belongs to the running system disk/OS.\n";if(!authorize_system_sanitize())throw std::runtime_error("system partition authorization failed");}
+ if(systemTarget)std::cerr<<"WARNING: selected partition belongs to the running system/root device. Sanitizing it can immediately crash or destroy this OS.\\n";
  if(!mounts.empty()&&!systemTarget)throw std::runtime_error("partition is mounted; unmount it before sanitizing");
  auto holders=fs::path("/sys/class/block")/fs::path(path).filename()/"holders";
  if(fs::exists(holders)&&fs::directory_iterator(holders)!=fs::directory_iterator()&&!systemTarget)throw std::runtime_error("partition has active holders; refusing sanitize");
  const std::string identity="SANITIZE-PARTITION "+path+" "+diskSerial;
  std::cout<<"Target partition: "<<path<<" ("<<size<<" bytes)\nParent disk: "<<"/dev/"+parent<<" "<<model<<"\nParent serial: "<<diskSerial<<"\nMethod: Linux secure discard (BLKSECDISCARD)\nOnly this partition's address range is targeted; partition table and adjacent partitions are preserved.\n";
  if(!execute){std::cout<<"DRY RUN: no discard issued. Add --execute and type exactly: "<<identity<<"\n";return 0;}
+ if(systemTarget&&!authorize_system_sanitize(safeMode))throw std::runtime_error("system partition authorization failed; sanitize cancelled");
  std::cerr<<"Type exactly "<<identity<<"\n> "<<std::flush;std::string confirm;if(!std::getline(std::cin,confirm)||confirm!=identity)throw std::runtime_error("partition identity confirmation mismatch");
  std::cerr<<"Final confirmation — type exactly: I understand this will permanently erase all data on this partition\n> "<<std::flush;std::string phrase;if(!std::getline(std::cin,phrase)||phrase!="I understand this will permanently erase all data on this partition")throw std::runtime_error("partition confirmation mismatch");
  int fd=open(path.c_str(),O_WRONLY|O_CLOEXEC);if(fd<0)throw std::runtime_error("cannot open partition for secure discard");
