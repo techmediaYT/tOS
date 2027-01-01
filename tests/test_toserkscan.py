@@ -86,6 +86,53 @@ class ToserkscanTests(unittest.TestCase):
         result = assess(self.root, self.key)
         self.assertEqual(result.status, "critical")
 
+
+    @patch("tools.toserkscan.subprocess.run")
+    def test_symlinked_manifest_parent_is_critical(self, run):
+        run.side_effect = self.verify_ok
+        real = self.root / "real-tos"
+        real.mkdir()
+        (real / "integrity.manifest.json").write_text(self.manifest.read_text())
+        (self.root / "usr/lib/tos").rename(self.root / "usr/lib/tos-real")
+        (self.root / "usr/lib/tos").symlink_to(self.root / "usr/lib/tos-real", target_is_directory=True)
+        result = assess(self.root, self.key)
+        self.assertEqual(result.status, "critical")
+        self.assertIn("manifest", [check.name for check in result.checks])
+
+    @patch("tools.toserkscan.subprocess.run")
+    def test_symlinked_trusted_key_parent_is_critical(self, run):
+        run.side_effect = self.verify_ok
+        real_dir = self.root / "trusted"
+        real_dir.mkdir()
+        real_key = real_dir / "key.pem"
+        real_key.write_text("test key")
+        link_dir = self.root / "key-link"
+        link_dir.symlink_to(real_dir, target_is_directory=True)
+        result = assess(self.root, link_dir / "key.pem")
+        self.assertEqual(result.status, "critical")
+        self.assertIn("trusted_key", [check.name for check in result.checks])
+
+    @patch("tools.toserkscan.subprocess.run")
+    def test_noncanonical_manifest_paths_are_critical(self, run):
+        run.side_effect = self.verify_ok
+        for invalid in ("usr//lib/file", "usr/./lib/file", "usr\\\\lib\\\\file", "/etc/passwd"):
+            with self.subTest(path=invalid):
+                self.write_manifest([{
+                    "path": invalid,
+                    "sha256": "0" * 64,
+                    "critical": True,
+                }])
+                result = assess(self.root, self.key)
+                self.assertEqual(result.status, "critical")
+
+    def test_symlinked_candidate_root_is_not_assessed(self):
+        link = self.root.parent / (self.root.name + "-link")
+        link.symlink_to(self.root, target_is_directory=True)
+        try:
+            self.assertIsNone(assess(link, self.key))
+        finally:
+            link.unlink()
+
     def test_non_tos_root_is_ignored(self):
         (self.root / "etc/tos-release").write_text("ID=ubuntu\n")
         self.assertIsNone(assess(self.root, self.key))
