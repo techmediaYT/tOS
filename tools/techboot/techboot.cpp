@@ -263,10 +263,11 @@ static bool mountRootReadOnly(const QString &device, const QString &mountPoint) 
         return false; // Unknown, encrypted, layered, or unsupported filesystems fail closed.
 
     QString mountedAt;
-    if (runCommandOk(QStringLiteral("findmnt"),
-                     {QStringLiteral("--noheadings"), QStringLiteral("--source"), device,
-                      QStringLiteral("--output"), QStringLiteral("TARGET")}, &mountedAt) &&
-        !mountedAt.trimmed().isEmpty())
+    if (!runCommandOk(QStringLiteral("findmnt"),
+                      {QStringLiteral("--noheadings"), QStringLiteral("--source"), device,
+                       QStringLiteral("--output"), QStringLiteral("TARGET")}, &mountedAt))
+        return false;
+    if (!mountedAt.trimmed().isEmpty())
         return false; // Do not mount a filesystem that is already mounted elsewhere.
 
     return runCommandOk(QStringLiteral("mount"),
@@ -299,6 +300,12 @@ static QString cacheExternalDistroLogo(const BootEntry &entry) {
     QTemporaryDir espMount(QStringLiteral("/tmp/techboot-esp-XXXXXX"));
     if (!espMount.isValid()) return {};
     espMount.setAutoRemove(false);
+    QString espAlreadyMounted;
+    if (!runCommandOk(QStringLiteral("findmnt"),
+                      {QStringLiteral("--noheadings"), QStringLiteral("--source"), espDevice,
+                       QStringLiteral("--output"), QStringLiteral("TARGET")}, &espAlreadyMounted) ||
+        !espAlreadyMounted.trimmed().isEmpty())
+        return {};
     if (!runCommandOk(QStringLiteral("mount"),
                       {QStringLiteral("-o"), QStringLiteral("ro,nosuid,nodev,noexec"),
                        espDevice, espMount.path()}))
@@ -324,8 +331,8 @@ static QString cacheExternalDistroLogo(const BootEntry &entry) {
     QFile osRelease;
     if (!canonicalOsRelease.isEmpty() && canonicalOsRelease.startsWith(canonicalRoot))
         osRelease.setFileName(canonicalOsRelease);
-    if (osRelease.fileName().isEmpty()) return {};
-    if (osRelease.open(QIODevice::ReadOnly) && osRelease.size() <= 65536) {
+    if (!osRelease.fileName().isEmpty() &&
+        osRelease.open(QIODevice::ReadOnly) && osRelease.size() <= 65536) {
         const QString release = QString::fromUtf8(osRelease.readAll());
         distroId = normalizedId(osReleaseValue(release, QStringLiteral("ID")));
         QStringList ids;
