@@ -190,8 +190,24 @@ run_authorized_case() {
   echo "PASS: $label — certainty, exact phrase, PAM, device identity and final confirmation completed; fake hdparm blocked the erase."
 }
 
+run_multi_pass_forbidden() {
+  local output="$tmp/system-multi-pass.out"
+  : >"$TECHBRUTE_TEST_LOG"
+  if "$binary" sanitize "$loopdev" --method block --execute --multi-pass >"$output" 2>&1; then
+    cat "$output"; echo "FAIL: system-drive --multi-pass unexpectedly proceeded" >&2; exit 1
+  fi
+  grep -q 'OPERATION FORBIDDEN: --multi-pass is prohibited on the main/system drive' "$output" || {
+    cat "$output"; echo "FAIL: system-drive --multi-pass prohibition was not explicit" >&2; exit 1;
+  }
+  [[ ! -s "$TECHBRUTE_TEST_LOG" ]] || {
+    cat "$TECHBRUTE_TEST_LOG" >&2; echo "FAIL: system-drive --multi-pass reached the erase utility" >&2; exit 1;
+  }
+  echo "PASS: system-drive --multi-pass is unconditionally forbidden before authorization or erase."
+}
+
 run_cancel_case "first-confirmation-cancel" "NO\n" ""
 run_cancel_case "safe-mode-second-confirmation" "YES\nNO\n" "--safe-mode"
+run_multi_pass_forbidden
 run_authorized_case "full-authorization" ""
 run_authorized_case "safe-mode-full-authorization" "--safe-mode"
 
