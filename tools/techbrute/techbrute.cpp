@@ -1306,7 +1306,7 @@ static int port_request(const std::string& port,const std::string& operation) {
 }
 static void usage() {
     std::cout<<"techBrute — automatic storage detection and data recovery\n\n"
-      <<"Usage:\n  sudo techBrute                 (auto-detect and interactive workflow)\n  sudo techBrute recover [/dev/sdX] [recovery-root] [--assume-risk]\n  sudo techBrute sanitize /dev/sdX|/dev/sdX1 [--method auto|crypto|block|secure-discard] [--dry-run|--execute] [--safe-mode]\n  sudo techBrute scan [/dev/sdX]\n  sudo techBrute resume /dev/sdX /path/disk.img\n  techbrute status /path/disk.img\n  techbrute partition-map /path/disk.img [report.txt]\n  sudo techBrute -g              (full graphical interface)\n  techbrute inventory\n  techbrute device-state /dev/sdX [expected-VID:PID]\n  sudo techbrute port-request 1-2 STATUS|DISABLE_PORT|ENABLE_PORT|RESET_PORT|REENUMERATE\n  techbrute health /dev/sdX\n  techbrute report /dev/sdX [report.txt]\n  sudo techbrute prepare-session /dev/sdX /recovery\n"
+      <<"Usage:\n  sudo techBrute                 (auto-detect and interactive workflow)\n  sudo techBrute recover [/dev/sdX] [recovery-root] [--assume-risk]\n  sudo techBrute sanitize /dev/sdX|/dev/sdX1 [--method auto|crypto|block|secure-discard] [--dry-run|--execute] [--safe-mode]\n  sudo techBrute scan [/dev/sdX]\n  sudo techBrute resume /dev/sdX /path/disk.img\n  techbrute status /path/disk.img\n  sudo techBrute ptemp-plan [timing options] (internal planner)\n  techbrute partition-map /path/disk.img [report.txt]\n  sudo techBrute -g              (full graphical interface)\n  techbrute inventory\n  techbrute device-state /dev/sdX [expected-VID:PID]\n  sudo techbrute port-request 1-2 STATUS|DISABLE_PORT|ENABLE_PORT|RESET_PORT|REENUMERATE\n  techbrute health /dev/sdX\n  techbrute report /dev/sdX [report.txt]\n  sudo techbrute prepare-session /dev/sdX /recovery\n"
       <<"  techbrute rescue-image /dev/sdX /path/on/other-drive/disk.img\n"
       <<"  techbrute filesystem-info /path/disk.img [partition-start-sector]\n"
       <<"  sudo techbrute structure-rescue /path/disk.img /mnt/healthy/recovered [deleted|allocated|all] [partition-start-sector]\n"
@@ -1317,13 +1317,53 @@ static void usage() {
       <<"same-physical-disk destinations and existing output files. No filesystem\n"
       <<"repair, formatting, or source writes are performed.\n";
 }
-int main(int argc,char** argv) {
+
+static int ptemp_plan(int argc,char** argv) {
+    try {
+        std::map<std::string,std::string> a;
+        for(int i=2;i<argc;i++) {
+            std::string k=argv[i];
+            if(k=="--help"||k=="-h") {
+                std::cout<<"techBrute ptemp-plan --erase-at-percent P --seconds-per-percent S --setup-seconds N --copy-seconds N --verify-seconds N --attempt-seconds N --handoff-seconds N\\n";
+                return 0;
+            }
+            if(k.rfind("--",0)!=0||i+1>=argc) throw std::runtime_error("expected --option value");
+            if(!a.emplace(k,argv[++i]).second) throw std::runtime_error("duplicate option "+k);
+        }
+        auto val=[&](const std::string& k) {
+            auto i=a.find(k); if(i==a.end()) throw std::runtime_error("missing "+k);
+            std::size_t n=0; double v=std::stod(i->second,&n);
+            if(n!=i->second.size()||!std::isfinite(v)||v<0) throw std::runtime_error("invalid "+k);
+            return v;
+        };
+        const double erase=val("--erase-at-percent"), rate=val("--seconds-per-percent");
+        const double setup=val("--setup-seconds"), copy=val("--copy-seconds");
+        const double verify=val("--verify-seconds"), attempt=val("--attempt-seconds");
+        const double handoff=val("--handoff-seconds");
+        if(erase>100||rate<=0) throw std::runtime_error("erase percentage must be <=100 and seconds-per-percent must be >0");
+        constexpr double tries=15, margin=30, lead=15;
+        const double retry=tries*attempt, total=setup+copy+verify+retry+handoff+margin+lead;
+        const double trigger=erase-total/rate;
+        std::cout<<std::fixed<<std::setprecision(2)
+                 <<"PTEMP PLAN (INTERNAL tRE COPY)\\nsource=internal_tRE\\ndestination=/ptemp\\n"
+                 <<"attempts=15\\nattempt_budget_seconds="<<retry<<"\\n"
+                 <<"setup_seconds="<<setup<<"\\ncopy_seconds="<<copy<<"\\n"
+                 <<"verification_seconds="<<verify<<"\\nhandoff_seconds="<<handoff<<"\\n"
+                 <<"handoff_lead_seconds=15.00\\npreparation_margin_seconds=30.00\\n"
+                 <<"total_required_seconds="<<total<<"\\nsanitize_rate_seconds_per_percent="<<rate
+                 <<"\\nestimated_trigger_percent="<<trigger<<"\\n";
+        if(trigger<0) { std::cout<<"result=INSUFFICIENT_ESTIMATED_WINDOW\\naction=DO_NOT_ATTEMPT\\n"; return 2; }
+        std::cout<<"result=TIMING_WINDOW_CALCULATED_NOT_VERIFIED\\n";
+        return 0;
+    } catch(const std::exception& e) { std::cerr<<"techBrute ptemp-plan: "<<e.what()<<"\\n"; return 2; }
+}
+\nint main(int argc,char** argv) {
     try {
         if(argc<2) return interactive();
         std::string cmd=argv[1];
         if(cmd=="--help" || cmd=="-h" || cmd=="help") { usage(); return 0; }
         if(cmd=="-g" || cmd=="--gui") return launch_gui();
-        if(cmd=="sanitize") return techbrute::sanitize(argc,argv);
+        if(cmd=="sanitize") return techbrute::sanitize(argc,argv);\n        if(cmd=="ptemp-plan") return ptemp_plan(argc,argv);
         if(cmd=="inventory") return inventory();
         if(cmd=="port-request" && argc==4) return port_request(argv[2],argv[3]);
         if(cmd=="port-request") throw std::runtime_error("usage: sudo techbrute port-request 1-2 STATUS|DISABLE_PORT|ENABLE_PORT|RESET_PORT|REENUMERATE");
