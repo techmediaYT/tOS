@@ -25,7 +25,7 @@ jobs:
       - name: Install build and test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake g++ python3 util-linux qt6-base-dev qt6-wayland-dev qt6-wayland-private-dev qt6-base-private-dev
+          sudo apt-get install -y cmake g++ libpam0g-dev python3 util-linux qt6-base-dev qt6-wayland-dev qt6-wayland-private-dev qt6-base-private-dev
 
       - name: Configure techBrute
         run: cmake -S tools/techbrute -B build/techbrute -DCMAKE_BUILD_TYPE=Release
