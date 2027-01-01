@@ -1,0 +1,52 @@
+# Recovery implementation status
+
+**Last audited:** 2027-01-01  
+**Repository:** techmediaYT/tOS  
+**Status:** Prototype only — not recovery-ready.
+
+This file separates code that exists in the repository from the target architecture. A documented design or a passing unit test is not evidence that a bootable recovery system exists.
+
+## Implemented in the repository
+
+- tools/toserkscan.py: read-only assessor for candidate tOS roots that have already been mounted by a trusted environment.
+- The assessor checks the tOS release marker, a detached signature over the integrity manifest, manifest format, and SHA-256 hashes for files explicitly listed in that signed manifest.
+- Critical listed-file failures produce a critical assessment; non-critical listed-file failures produce degraded.
+- JSON output and distinct process exit codes are available for automation.
+- The assessor rejects symlinked path components for the candidate root, release marker, manifest, signature, trusted public key, and listed payload files. Manifest paths must use canonical relative POSIX syntax.
+- Unit tests cover signature/hash behavior and symlink/path rejection cases.
+- A GitHub Actions workflow exists to run scanner unit tests and the CLI help check.
+
+## Not implemented or not verified
+
+- A bootable tRE partition, independent kernel/initramfs, boot entry, automatic escalation, or recovery compositor.
+- Installer support for creating, sizing, mounting, protecting, or rebuilding /techRecovery.
+- A tRDE desktop session or recovery-specific techConsole / techconfig -g integration.
+- A bootable tOSERK Live image, image signing/release pipeline, boot-chain verification, or independently embedded release trust root.
+- Automatic disk/partition discovery and safe read-only mounting. The current scanner accepts only caller-supplied, already-mounted roots.
+- A signed release manifest generator, release signing integration, key rotation/revocation process, or production trust-root provisioning for tOS. The scanner's default public-key path is only a convention until packaging supplies and protects the key.
+- Closed-world inventory checking for unexpected files. The current scanner verifies only entries present in the signed manifest; it cannot detect omitted or unexpected files unless a future signed manifest format explicitly defines the complete inventory and exclusions.
+- The /base encrypted rebuild vault, transactional techUpdateHelper writer, rollback generations, or tRE read-only consumer.
+- Persistent network lockdown, compromise-state persistence, data-preserving repair orchestration, boot repair, or reinstall workflow.
+- Automated end-to-end recovery tests on disposable virtual disks and real hardware validation.
+
+## Safety and trust limitations
+
+- The scanner is read-only and does not mount, repair, write, erase, or certify an installation.
+- It must run from a separately trusted tOSERK environment with a public key provisioned independently of the candidate installation. A key stored only inside the candidate root is not a trust anchor.
+- A healthy result means only that the checks defined by the supplied signed manifest passed. It is not proof that the OS is malware-free or vulnerability-free.
+- The current manifest format is not yet a complete inventory of the operating system. Do not use the result as authorization for destructive repair, automatic boot, or network unlock.
+- If signature verification is unavailable, the manifest or key is missing, or a critical check fails, the candidate must remain untrusted. No override should turn that result into trusted status.
+
+## Next implementation stages
+
+1. Define and provision the tOS release trust root; add reproducible manifest generation and signing in the trusted release pipeline.
+2. Extend the signed manifest format to declare a closed-world inventory, explicit mutable paths, file types, and required boot/recovery components. Reject unlisted files in protected trees.
+3. Build a tOSERK Live image with independent boot verification, safe installation discovery, read-only assessment, and Manual Maintenance / Emergency Recovery modes.
+4. Implement installer-managed /techRecovery creation and verification, then a minimal independently bootable tRE.
+5. Implement the /base vault and narrowly scoped transactional update authority.
+6. Add failure-injection tests for corrupt root, corrupt tRE, missing vault, interrupted update, bad signatures, missing files, unexpected files, and recovery-media failure.
+7. Only after those stages pass should the project claim end-to-end recovery readiness.
+
+## Current conclusion
+
+The repository contains a useful read-only tOSERK scanner prototype and architecture documentation. It does not yet contain the bootable recovery architecture described in docs/RECOVERY_ARCHITECTURE.md. Do not describe tOS as recovery-ready.
