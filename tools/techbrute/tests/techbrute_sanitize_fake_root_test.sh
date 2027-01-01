@@ -27,7 +27,11 @@ export TECHBRUTE_PAM_LOG="$tmp/pam.log"
 
 cat >"$tmp/fakebin/findmnt" <<'SH'
 #!/usr/bin/env bash
-printf '/dev/fake-root-part\n'
+if [[ "$*" == *"/proc/self/exe"* ]]; then
+  printf '/dev/fake-brute-part\n'
+else
+  printf '/dev/fake-root-part\n'
+fi
 SH
 
 cat >"$tmp/fakebin/lsblk" <<'SH'
@@ -35,6 +39,8 @@ cat >"$tmp/fakebin/lsblk" <<'SH'
 args="$*"
 if [[ "$args" == *"PATH,TYPE,MODEL,SERIAL,TRAN,RO,MAJ:MIN"* ]]; then
   printf 'PATH="%s" TYPE="disk" MODEL="Disposable loop test" SERIAL="FAKE-ROOT-TEST-001" TRAN="sata" RO="0" MAJ:MIN="7:0"\n' "$TECHBRUTE_TEST_TARGET"
+elif [[ "$args" == *"MAJ:MIN"* && "$args" == *"fake-brute-part"* ]]; then
+  printf '8:0\n'
 elif [[ "$args" == *"MAJ:MIN"* ]]; then
   printf '7:0\n'
 elif [[ "$args" == *"MOUNTPOINT"* ]]; then
@@ -121,7 +127,7 @@ run_cancel_case() {
   if [[ $rc -eq 0 ]]; then
     cat "$output"; echo "FAIL: $label unexpectedly succeeded" >&2; exit 1
   fi
-  grep -q 'running system/root device' "$output" || {
+  grep -q 'SYSTEM DRIVE DETECTED' "$output" && grep -q 'System disk:  YES' "$output" || {
     cat "$output"; echo "FAIL: $label did not classify target as the running root device" >&2; exit 1;
   }
   [[ ! -s "$TECHBRUTE_TEST_LOG" ]] || {
@@ -167,8 +173,8 @@ run_authorized_case() {
   grep -q 'Final confirmation' "$output" || {
     cat "$output"; echo "FAIL: $label did not reach final erase confirmation" >&2; exit 1;
   }
-  grep -q 'ATA sanitize command failed' "$output" || {
-    cat "$output"; echo "FAIL: $label did not reach the guarded ATA command boundary" >&2; exit 1;
+  grep -q 'DRIVE COMMUNICATION LOST' "$output" && grep -q 'TEST GUARD: destructive hdparm command intercepted' "$output" || {
+    cat "$output"; echo "FAIL: $label did not preserve UNKNOWN state after the guarded ATA command boundary" >&2; exit 1;
   }
   grep -q '^pam_start:login:root$' "$TECHBRUTE_PAM_LOG" || {
     echo "FAIL: $label did not invoke the login PAM service for root" >&2; cat "$TECHBRUTE_PAM_LOG" >&2; exit 1;
