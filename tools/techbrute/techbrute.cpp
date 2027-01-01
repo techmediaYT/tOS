@@ -565,7 +565,7 @@ static std::string findmnt_source(const fs::path& path) {
     return trim(lines.front());
 }
 static void verify_destination_not_original_source(const std::string& image,const fs::path& destination,
-                                                 const std::vector<Device>& inventory) {
+                                                 const std::vector<Device>& inventory,bool assumeRisk=false) {
     fs::path identity=image;
     identity += ".techbrute-source";
     if(!fs::is_regular_file(identity))
@@ -600,8 +600,10 @@ static void verify_destination_not_original_source(const std::string& image,cons
     if(same)
         throw std::runtime_error("REFUSED: recovery destination resolves to the original source device");
     auto health=smart_health(physical.path);
-    if(health && !*health)
+    if(health && !*health && !assumeRisk)
         throw std::runtime_error("destination SMART health check failed; recovery refused");
+    if(health && !*health && assumeRisk)
+        std::cerr<<"EXTREME RISK OVERRIDE: extraction destination SMART health is failing.\\n";
     if(!health)
         std::cerr<<"WARNING: destination SMART health is unknown.\\n";
 }
@@ -831,7 +833,7 @@ static int inspect_image(const std::string& image) {
     std::cout<<"This command did not modify the image.\\n";
     return 0;
 }
-static int deep_rescue(const std::string& image,const std::string& destination,bool confirmed=false,const std::optional<std::string>& logPath=std::nullopt) {
+static int deep_rescue(const std::string& image,const std::string& destination,bool confirmed=false,const std::optional<std::string>& logPath=std::nullopt,bool assumeRisk=false) {
     if(geteuid()!=0) throw std::runtime_error("deep-rescue requires root for device and mount verification");
     if(!exists_cmd("photorec")) throw std::runtime_error("PhotoRec is required (package: testdisk)");
     struct stat is{}, ds{};
@@ -841,10 +843,10 @@ static int deep_rescue(const std::string& image,const std::string& destination,b
     if(!fs::exists(dest) || !fs::is_directory(dest))
         throw std::runtime_error("recovery destination must be an existing directory");
     if(stat(dest.c_str(),&ds)!=0) throw std::runtime_error("cannot inspect recovery destination");
-    if(fs::directory_iterator(dest)!=fs::directory_iterator())
-        throw std::runtime_error("REFUSED: recovery destination must be empty; existing files will not be overwritten");
+    if(fs::directory_iterator(dest)!=fs::directory_iterator() && !assumeRisk)
+        throw std::runtime_error("REFUSED: recovery destination must be empty; existing files will not be overwritten (use --assume-risk to override)");
     auto inventory=devices();
-    verify_destination_not_original_source(image,dest,inventory);
+    verify_destination_not_original_source(image,dest,inventory,assumeRisk);
     std::cout<<"PhotoRec will scan the image read-only and write carved files into: "<<dest<<"\n";
     std::cout<<"Carved files may have generic names and may lack original paths or metadata.\n";
     if(!confirmed) {
@@ -878,7 +880,7 @@ static int filesystem_info(const std::string& image,const std::optional<std::str
 }
 static int structure_rescue(const std::string& image,const std::string& destination,
                             const std::string& mode,const std::optional<std::string>& offset,
-                            bool confirmed=false,const std::optional<std::string>& logPath=std::nullopt) {
+                            bool confirmed=false,const std::optional<std::string>& logPath=std::nullopt,bool assumeRisk=false) {
     if(geteuid()!=0) throw std::runtime_error("structure-rescue requires root for device and mount verification");
     if(!exists_cmd("tsk_recover")) throw std::runtime_error("The Sleuth Kit is required (package: sleuthkit)");
     struct stat is{}, ds{};
@@ -888,14 +890,14 @@ static int structure_rescue(const std::string& image,const std::string& destinat
     if(!fs::exists(dest) || !fs::is_directory(dest))
         throw std::runtime_error("recovery destination must be an existing directory");
     if(stat(dest.c_str(),&ds)!=0) throw std::runtime_error("cannot inspect recovery destination");
-    if(fs::directory_iterator(dest)!=fs::directory_iterator())
-        throw std::runtime_error("REFUSED: recovery destination must be empty; existing files will not be overwritten");
+    if(fs::directory_iterator(dest)!=fs::directory_iterator() && !assumeRisk)
+        throw std::runtime_error("REFUSED: recovery destination must be empty; existing files will not be overwritten (use --assume-risk to override)");
     if(mode!="deleted" && mode!="allocated" && mode!="all")
         throw std::runtime_error("mode must be deleted, allocated, or all");
     if(offset && (offset->empty() || !std::all_of(offset->begin(),offset->end(),[](unsigned char x){return std::isdigit(x); })))
         throw std::runtime_error("partition offset must be a non-negative sector number");
     auto inventory=devices();
-    verify_destination_not_original_source(image,dest,inventory);
+    verify_destination_not_original_source(image,dest,inventory,assumeRisk);
     std::vector<std::string> args={"tsk_recover"};
     if(mode=="allocated") args.push_back("-a");
     else if(mode=="all") args.push_back("-e");
@@ -931,7 +933,7 @@ static RecoveryMapSummary summarize_mapfile(const fs::path& map) {
     }
     return result;
 }
-static int run_full_recovery_methods(const std::string& image,const fs::path& session) {
+static int run_full_recovery_methods(const std::string& image,const fs::path& session,bool assumeRisk=false) {
     struct Part { unsigned long long start=0,length=0; std::string description; };
     std::vector<Part> parts;
     if(exists_cmd("mmls")) {
@@ -952,7 +954,7 @@ static int run_full_recovery_methods(const std::string& image,const fs::path& se
         if(ec) { methodFailure=true; summary<<label<<": FAILED to create destination: "<<ec.message()<<"\n"; return; }
         const fs::path log=logs/(label+".log");
         int rc=2;
-        try { rc=structure_rescue(image,dest.string(),mode,offset,true,log.string()); }
+        try { rc=structure_rescue(image,dest.string(),mode,offset,true,log.string(),assumeRisk); }
         catch(const std::exception& e) { summary<<label<<": FAILED: "<<e.what()<<"\n"; methodFailure=true; return; }
         summary<<label<<": "<<(rc==0?"COMPLETED":"FAILED")<<" (exit "<<rc<<"), log="<<log<<"\n";
         if(rc!=0) methodFailure=true;
@@ -977,7 +979,7 @@ static int run_full_recovery_methods(const std::string& image,const fs::path& se
     if(ec) { methodFailure=true; summary<<"PhotoRec: FAILED to create destination: "<<ec.message()<<"\n"; }
     else {
         const fs::path log=logs/"PhotoRec.log"; int rc=2;
-        try { rc=deep_rescue(image,deep.string(),true,log.string()); }
+        try { rc=deep_rescue(image,deep.string(),true,log.string(),assumeRisk); }
         catch(const std::exception& e) { summary<<"PhotoRec: FAILED: "<<e.what()<<"\n"; methodFailure=true; rc=2; }
         if(rc==0) summary<<"PhotoRec: COMPLETED, log="<<log<<"\n";
         else { summary<<"PhotoRec: FAILED (exit "<<rc<<"), log="<<log<<"\n"; methodFailure=true; }
@@ -1268,7 +1270,7 @@ static int recover_automatic(const std::string& sourcePath,const std::string& ro
     std::cout<<"Imaging completed. Discovering partition offsets from the image...\n";
     int mapStatus=discover_image_partitions(image.string(),partitionReport.string());
     if(mapStatus!=0) std::cerr<<"Partition discovery did not identify a supported partition table; attempting whole-image recovery methods.\n";
-    const int recoveryStatus=run_full_recovery_methods(image.string(),session);
+    const int recoveryStatus=run_full_recovery_methods(image.string(),session,assumeRisk);
     return recoveryStatus!=0 ? recoveryStatus : mapStatus;
 }
 static int launch_gui() {
