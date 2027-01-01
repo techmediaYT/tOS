@@ -508,16 +508,25 @@ class EntryWidget final : public QFrame {
 public:
     EntryWidget(const BootEntry &entry, QWidget *parent = nullptr) : QFrame(parent), m_entry(entry) {
         setObjectName(QStringLiteral("entryCard"));
-        // Let QListWidget own pointer input so clicks select the whole card.
         setAttribute(Qt::WA_TransparentForMouseEvents);
-        auto *row = new QHBoxLayout(this); row->setContentsMargins(15, 11, 15, 11); row->setSpacing(14);
+        auto *row = new QHBoxLayout(this);
+        row->setContentsMargins(18, 12, 18, 12);
+        row->setSpacing(18);
         row->addWidget(new OsMark(entry, this));
-        auto *texts = new QVBoxLayout; texts->setSpacing(2);
-        auto *name = new QLabel(entry.name, this); name->setObjectName(QStringLiteral("entryName"));
-        auto *detail = new QLabel(QStringLiteral("UEFI %1%2").arg(entry.number, entry.devicePath.isEmpty() ? QString() : QStringLiteral("  ·  ") + entry.devicePath), this);
+        auto *name = new QLabel(entry.name, this);
+        name->setObjectName(QStringLiteral("entryName"));
+        row->addWidget(name, 1);
+        QString details = entry.number.isEmpty() ? QString() : QStringLiteral("UEFI %1").arg(entry.number);
+        if (!entry.devicePath.isEmpty() && entry.devicePath != QStringLiteral("DEMO"))
+            details += QStringLiteral("   ·   ") + entry.devicePath;
+        else if (entry.devicePath == QStringLiteral("DEMO"))
+            details += QStringLiteral("   ·   DEMO");
+        auto *detail = new QLabel(details, this);
         detail->setObjectName(QStringLiteral("entryDetail"));
-        texts->addWidget(name); texts->addWidget(detail); row->addLayout(texts, 1);
-        auto *launch = new QLabel(QStringLiteral("›"), this); launch->setObjectName(QStringLiteral("launchMark")); row->addWidget(launch);
+        row->addWidget(detail, 0, Qt::AlignVCenter);
+        auto *arrow = new QLabel(QStringLiteral("›"), this);
+        arrow->setObjectName(QStringLiteral("launchMark"));
+        row->addWidget(arrow);
     }
     BootEntry entry() const { return m_entry; }
     void setSelected(bool selected) {
@@ -526,71 +535,92 @@ public:
         style()->polish(this);
         update();
     }
-private: BootEntry m_entry;
+private:
+    BootEntry m_entry;
 };
+
 
 class TechBoot final : public QWidget {
 public:
     explicit TechBoot(bool demoMode = false) : m_demoMode(demoMode) {
         setWindowTitle(QStringLiteral("techBoot"));
-        setMinimumSize(900, 650);
-        resize(1280, 820);
+        setMinimumSize(900, 620);
+        resize(1240, 760);
         setStyleSheet(R"(
             QWidget { background:#101116; color:#F4F2FA; font-family:Inter,"Noto Sans",sans-serif; }
             QLabel { background:transparent; }
-            QLabel#brand { font-size:25px; font-weight:700; color:#F7F2FF; }
-            QLabel#status { color:#A6A2B2; font-size:13px; }
-            QLabel#section { color:#B8B4C7; font-size:13px; font-weight:700; letter-spacing:2px; }
-            QFrame#entryCard { background:#1B1B25; border:1px solid #393644; border-radius:17px; }
-            QFrame#entryCard:hover { background:#1B1B25; border:1px solid #393644; }
+            QFrame#bootSurface { background:#111217; border:1px solid #777482; }
+            QLabel#brand { color:#F7F2FF; font-size:22px; font-weight:700; }
+            QLabel#clock { color:#C2BECC; font-size:14px; }
+            QFrame#entryCard { background:transparent; border:1px solid #777482; border-radius:2px; }
+            QFrame#entryCard:hover { background:#191820; border:1px solid #A28BCB; }
             QFrame#entryCard[selected="true"],
-            QFrame#entryCard[selected="true"]:hover { background:#292238; border:2px solid #9875DC; }
-            QLabel#entryName { background:transparent; font-size:21px; font-weight:650; }
-            QLabel#entryDetail { background:transparent; color:#A29EAF; font-size:13px; }
-            QLabel#launchMark { background:transparent; color:#BDA1FF; font-size:34px; font-weight:500; }
-            QPushButton { background:#262431; border:1px solid #3B3748; border-radius:12px; padding:14px 22px; color:#EEEAF7; font-size:14px; font-weight:600; }
-            QPushButton:hover { background:#342D45; border-color:#9C7BE1; }
-            QPushButton#primary { background:#7654B8; border-color:#9673D7; }
-            QPushButton#primary:hover { background:#8968C9; }
+            QFrame#entryCard[selected="true"]:hover { background:#211A2D; border:2px solid #A98BE8; }
+            QLabel#entryName { color:#F4F1F8; font-size:22px; font-weight:550; }
+            QLabel#entryDetail { color:#B0ACBA; font-size:14px; }
+            QLabel#launchMark { color:#C3A8FF; font-size:32px; }
+            QPushButton { background:transparent; border:1px solid #777482; border-radius:3px; padding:12px 20px; color:#F0EDF5; font-size:15px; font-weight:550; }
+            QPushButton:hover { background:#211A2D; border-color:#A98BE8; }
+            QPushButton:pressed { background:#302340; }
             QListWidget { border:0; background:transparent; outline:0; }
-            QListWidget::item { background:transparent; border:0; padding:5px 0; }
-            QScrollBar:vertical { width:8px; background:transparent; margin:4px 0; }
-            QScrollBar::handle:vertical { background:#514A60; border-radius:4px; min-height:36px; }
+            QListWidget::item { background:transparent; border:0; padding:0; }
+            QScrollBar:vertical { width:5px; background:transparent; }
+            QScrollBar::handle:vertical { background:#686273; min-height:28px; }
             QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical { height:0; }
-            QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical { background:transparent; }
         )");
-        auto *root = new QVBoxLayout(this); root->setContentsMargins(52, 38, 52, 34); root->setSpacing(22);
-        auto *top = new QHBoxLayout;
-        auto *brand = new QLabel(QStringLiteral("◐  techBoot"), this); brand->setObjectName(QStringLiteral("brand"));
-        top->addWidget(brand); top->addStretch();
-        auto *clock = new QLabel(this); clock->setObjectName(QStringLiteral("status"));
-        clock->setText(QDateTime::currentDateTime().toString(QStringLiteral("ddd, d MMM  ·  HH:mm")));
-        top->addWidget(clock); root->addLayout(top);
-        auto *subtitle = new QLabel(QStringLiteral("Choose an operating system"), this); subtitle->setStyleSheet("font-size:34px;font-weight:700;margin-top:12px;");
-        root->addWidget(subtitle);
-        auto *section = new QLabel(QStringLiteral("AVAILABLE BOOT ENTRIES"), this); section->setObjectName(QStringLiteral("section")); root->addWidget(section);
-        m_list = new QListWidget(this); m_list->setSpacing(10); m_list->setSelectionMode(QAbstractItemView::SingleSelection); m_list->setSelectionBehavior(QAbstractItemView::SelectItems); m_list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel); m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff); m_list->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff); root->addWidget(m_list, 1);
-        m_status = new QLabel(this); m_status->setObjectName(QStringLiteral("status")); m_status->setWordWrap(true); root->addWidget(m_status);
-        auto *actions = new QHBoxLayout; actions->setSpacing(12);
-        auto *advanced = new QPushButton(QStringLiteral("Advanced startup"), this);
-        auto *check = new QPushButton(QStringLiteral("Startup check"), this);
-        auto *power = new QPushButton(QStringLiteral("Power  ⏻"), this);
-        auto *boot = new QPushButton(QStringLiteral("Boot selected"), this); boot->setObjectName(QStringLiteral("primary")); boot->setEnabled(false);
-        auto *refresh = new QPushButton(QStringLiteral("↻"), this); refresh->setToolTip(QStringLiteral("Refresh firmware entries"));
-        actions->addWidget(advanced); actions->addWidget(check); actions->addStretch(); actions->addWidget(boot); actions->addWidget(refresh); actions->addWidget(power);
-        root->addLayout(actions);
-        auto *hint = new QLabel(m_demoMode
-            ? QStringLiteral("DEMO MODE  ·  Simulated entries  ·  No firmware or power actions")
-            : QStringLiteral("UEFI-first  ·  Existing firmware entries are preserved"), this); hint->setObjectName(QStringLiteral("status")); root->addWidget(hint);
-        connect(refresh, &QPushButton::clicked, this, [this, boot]{ refreshEntries(); boot->setEnabled(false); });
-        connect(m_list, &QListWidget::currentRowChanged, this, [this, boot](int row) {
-            boot->setEnabled(row >= 0);
+
+        auto *outer = new QVBoxLayout(this);
+        outer->setContentsMargins(44, 34, 44, 34);
+        auto *surface = new QFrame(this);
+        surface->setObjectName(QStringLiteral("bootSurface"));
+        auto *layout = new QVBoxLayout(surface);
+        layout->setContentsMargins(34, 26, 34, 24);
+        layout->setSpacing(22);
+
+        auto *header = new QHBoxLayout;
+        auto *brand = new QLabel(QStringLiteral("▣  techBoot"), surface);
+        brand->setObjectName(QStringLiteral("brand"));
+        header->addWidget(brand);
+        header->addStretch();
+        m_clock = new QLabel(surface);
+        m_clock->setObjectName(QStringLiteral("clock"));
+        header->addWidget(m_clock);
+        layout->addLayout(header);
+
+        m_list = new QListWidget(surface);
+        m_list->setSpacing(18);
+        m_list->setSelectionMode(QAbstractItemView::SingleSelection);
+        m_list->setSelectionBehavior(QAbstractItemView::SelectItems);
+        m_list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+        m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        m_list->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+        layout->addWidget(m_list, 1);
+
+        auto *actions = new QHBoxLayout;
+        actions->setSpacing(12);
+        auto *advanced = new QPushButton(QStringLiteral("◌  Advanced startup"), surface);
+        auto *check = new QPushButton(QStringLiteral("✓  Startup check"), surface);
+        auto *power = new QPushButton(QStringLiteral("⏻  Power"), surface);
+        actions->addWidget(advanced);
+        actions->addWidget(check);
+        actions->addStretch();
+        actions->addWidget(power);
+        layout->addLayout(actions);
+        outer->addWidget(surface, 1);
+
+        auto *clockTimer = new QTimer(this);
+        connect(clockTimer, &QTimer::timeout, this, [this] {
+            if (m_clock) m_clock->setText(QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss  |  dd.MM.yyyy")));
+        });
+        clockTimer->start(1000);
+        m_clock->setText(QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss  |  dd.MM.yyyy")));
+
+        connect(m_list, &QListWidget::currentRowChanged, this, [this](int row) {
             for (int i = 0; i < m_list->count(); ++i) {
                 auto *card = static_cast<EntryWidget *>(m_list->itemWidget(m_list->item(i)));
                 if (card) card->setSelected(i == row);
             }
         });
-        connect(boot, &QPushButton::clicked, this, [this]{ if (auto *item = m_list->currentItem()) launch(item); });
         connect(check, &QPushButton::clicked, this, [this]{ startupCheck(); });
         connect(advanced, &QPushButton::clicked, this, [this]{ advancedStartup(); });
         connect(power, &QPushButton::clicked, this, [this]{ powerMenu(); });
@@ -600,17 +630,16 @@ public:
 private:
     QListWidget *m_list = nullptr;
     QLabel *m_status = nullptr;
+    QLabel *m_clock = nullptr;
     QVector<BootEntry> m_entries;
     bool m_demoMode = false;
     void refreshEntries() {
         QString d;
         if (m_demoMode) {
             m_entries = {
-                {QStringLiteral("0001"), QStringLiteral("tOS — techOperatingSystem"), QStringLiteral("DEMO"), {}, true},
-                {QStringLiteral("0002"), QStringLiteral("Fedora Linux"), QStringLiteral("DEMO"), {}, true},
-                {QStringLiteral("0003"), QStringLiteral("Windows Boot Manager"), QStringLiteral("DEMO"), {}, true},
-                {QStringLiteral("0004"), QStringLiteral("Ubuntu"), QStringLiteral("DEMO"), {}, true},
-                {QStringLiteral("0005"), QStringLiteral("UEFI USB Recovery"), QStringLiteral("DEMO"), {}, true}
+                {QStringLiteral("0001"), QStringLiteral("tOS"), QStringLiteral("DEMO"), {}, true},
+                {QStringLiteral("0002"), QStringLiteral("Windows Boot Manager"), QStringLiteral("DEMO"), {}, true},
+                {QStringLiteral("0003"), QStringLiteral("Fedora"), QStringLiteral("DEMO"), {}, true}
             };
             d = QStringLiteral("Demo mode: sample boot entries are simulated; no firmware variables are read or changed.");
         } else {
@@ -618,11 +647,11 @@ private:
         }
         m_list->clear();
         for (const auto &e : m_entries) {
-            auto *item = new QListWidgetItem(); item->setSizeHint(QSize(0, 88));
+            auto *item = new QListWidgetItem(); item->setSizeHint(QSize(0, 76));
             m_list->addItem(item); m_list->setItemWidget(item, new EntryWidget(e, m_list));
         }
         if (!m_entries.isEmpty()) m_list->setCurrentRow(0);
-        m_status->setText(d + QStringLiteral("  ·  Double-tap an entry to boot it."));
+        Q_UNUSED(d);
     }
     void launch(QListWidgetItem *item) {
         const int i = m_list->row(item); if (i < 0 || i >= m_entries.size()) return;
