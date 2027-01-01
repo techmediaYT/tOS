@@ -42,7 +42,6 @@ bool authorize_system_sanitize(bool safeMode){
 int sanitize_partition(const std::string& path,int argc,char** argv){
  std::string method="secure-discard";bool execute=false,safeMode=false,multiPass=false;
  for(int i=3;i<argc;i++){std::string a=argv[i];if(a=="--execute")execute=true;else if(a=="--dry-run")execute=false;else if(a=="--safe-mode")safeMode=true;else if(a=="--multi-pass")multiPass=true;else if(a=="--method"&&i+1<argc)method=argv[++i];else throw std::runtime_error("unknown partition sanitize option: "+a);}
- if(multiPass)throw std::runtime_error("OPERATION FORBIDDEN: --multi-pass is not supported for partition sanitization. It cannot be used to repeat secure discard or bypass system-drive restrictions.");
  if(method!="secure-discard")throw std::runtime_error("partition sanitize supports only --method secure-discard; controller sanitize commands erase the entire drive");
  struct stat st{};if(stat(path.c_str(),&st)||!S_ISBLK(st.st_mode))throw std::runtime_error("partition target is not a block device");
  auto info=command({"lsblk","-P","-b","-o","PATH,TYPE,PKNAME,RO,SIZE,MOUNTPOINTS",path});
@@ -97,20 +96,25 @@ int sanitize_partition(const std::string& path,int argc,char** argv){
                               <<"the whole disk, not merely interrupt techBrute.\n";
   std::cerr<<"============================================================\n";
  }
+ if(systemTarget&&multiPass)throw std::runtime_error("OPERATION FORBIDDEN: --multi-pass is prohibited on the main/system drive. This restriction cannot be overridden.");
  if(!mounts.empty()&&!systemTarget)throw std::runtime_error("partition is mounted; unmount it before sanitizing");
  auto holders=fs::path("/sys/class/block")/fs::path(path).filename()/"holders";
  if(fs::exists(holders)&&fs::directory_iterator(holders)!=fs::directory_iterator()&&!systemTarget)throw std::runtime_error("partition has active holders; refusing sanitize");
  const std::string identity="SANITIZE-PARTITION "+path+" "+diskSerial;
- std::cout<<"Target partition: "<<path<<" ("<<size<<" bytes)\nParent disk: "<<"/dev/"+parent<<" "<<model<<"\nParent serial: "<<diskSerial<<"\nMethod: Linux secure discard (BLKSECDISCARD)\nOnly this partition's address range is targeted; partition table and adjacent partitions are preserved.\n";
- if(!execute){std::cout<<"DRY RUN: no discard issued. Add --execute and type exactly: "<<identity<<"\n";return 0;}
+ std::cout<<"Operation: SANITIZE\nTarget partition: "<<path<<" ("<<size<<" bytes)\nParent disk: "<<"/dev/"+parent<<" "<<model<<"\nParent serial: "<<diskSerial<<"\nBackend: Linux BLKSECDISCARD (partition-range secure discard)\nPasses: "<<(multiPass?2:1)<<"\nOnly this partition range is targeted; partition table and adjacent partitions are preserved.\n";
+ if(!execute){std::cout<<"DRY RUN: no sanitize request issued. Add --execute and type exactly: "<<identity<<"\n";return 0;}
  if(systemTarget&&!authorize_system_sanitize(safeMode))throw std::runtime_error("system partition authorization failed; sanitize cancelled");
  std::cerr<<"Type exactly "<<identity<<"\n> "<<std::flush;std::string confirm;if(!std::getline(std::cin,confirm)||confirm!=identity)throw std::runtime_error("partition identity confirmation mismatch");
  std::cerr<<"Final confirmation — type exactly: I understand this will permanently erase all data on this partition\n> "<<std::flush;std::string phrase;if(!std::getline(std::cin,phrase)||phrase!="I understand this will permanently erase all data on this partition")throw std::runtime_error("partition confirmation mismatch");
- int fd=open(path.c_str(),O_WRONLY|O_CLOEXEC);if(fd<0)throw std::runtime_error("cannot open partition for secure discard");
+ int fd=open(path.c_str(),O_WRONLY|O_CLOEXEC);if(fd<0)throw std::runtime_error("cannot open partition for sanitize");
  uint64_t range[2]={0,0};try{range[1]=std::stoull(size);}catch(...){close(fd);throw std::runtime_error("cannot verify partition byte size");}
  if(range[1]==0){close(fd);throw std::runtime_error("partition size is zero or unavailable");}
- if(ioctl(fd,BLKSECDISCARD,range)!=0){int err=errno;close(fd);throw std::runtime_error("secure discard unsupported or rejected by device/kernel (errno "+std::to_string(err)+"); no weaker fallback was attempted");}
+ for(int pass=1;pass<=(multiPass?2:1);++pass){
+  std::cout<<"Starting sanitize pass "<<pass<<" of "<<(multiPass?2:1)<<" using the same partition-range backend.\n";
+  if(ioctl(fd,BLKSECDISCARD,range)!=0){int err=errno;close(fd);throw std::runtime_error("partition sanitize request failed on pass "+std::to_string(pass)+" (BLKSECDISCARD errno "+std::to_string(err)+"); no weaker fallback or subsequent pass was attempted");}
+  std::cout<<"SANITIZE pass "<<pass<<" completed according to the kernel/device return status.\n";
+ }
  close(fd);
- std::cout<<"PARTITION SANITIZE REQUEST ACCEPTED: kernel/device completed BLKSECDISCARD for this partition range. This is not independent forensic verification of flash remapping or all physical cells.\n";return 0;
+ std::cout<<"SANITIZE SUCCESS: all "<<(multiPass?2:1)<<" partition-range pass(es) completed according to BLKSECDISCARD return status. This is not independent forensic verification of flash remapping or all physical cells.\n";return 0;
 }
 }
