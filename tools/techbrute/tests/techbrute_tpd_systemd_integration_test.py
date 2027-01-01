@@ -50,7 +50,7 @@ def receive(expected_result, expected_code, expected_status):
     payload = json.loads(receiver.recv(8192).decode("utf-8"))
     assert payload["event"] == "TPD_TERMINATED", payload
     assert payload["port"] == "*", payload
-    assert payload["service_result"] in expected_result if isinstance(expected_result, (tuple, list, set)) else payload["service_result"] == expected_result, payload
+    if isinstance(expected_result, (tuple, list, set)):\n        assert payload["service_result"] in expected_result, payload\n    else:\n        assert payload["service_result"] == expected_result, payload
     assert payload["exit_code"] == expected_code, payload
     assert payload["exit_status"] == expected_status, payload
     return payload
