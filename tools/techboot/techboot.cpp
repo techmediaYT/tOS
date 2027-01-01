@@ -32,6 +32,7 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QStyle>
+#include <QScreen>
 #include <algorithm>
 
 struct BootEntry {
@@ -530,39 +531,44 @@ class TechBoot final : public QWidget {
 public:
     explicit TechBoot(bool demoMode = false) : m_demoMode(demoMode) {
         setWindowTitle(QStringLiteral("techBoot"));
-        setMinimumSize(760, 560);
-        resize(900, 680);
+        setMinimumSize(900, 650);
+        resize(1280, 820);
         setStyleSheet(R"(
             QWidget { background:#101116; color:#F4F2FA; font-family:Inter,"Noto Sans",sans-serif; }
-            QLabel#brand { font-size:22px; font-weight:700; color:#F7F2FF; }
-            QLabel#status { color:#9B9AA8; font-size:12px; }
-            QLabel#section { color:#B8B4C7; font-size:12px; font-weight:700; letter-spacing:2px; }
-            QFrame#entryCard { background:#1A1B24; border:1px solid #34313F; border-radius:13px; }
+            QLabel { background:transparent; }
+            QLabel#brand { font-size:25px; font-weight:700; color:#F7F2FF; }
+            QLabel#status { color:#A6A2B2; font-size:13px; }
+            QLabel#section { color:#B8B4C7; font-size:13px; font-weight:700; letter-spacing:2px; }
+            QFrame#entryCard { background:#1B1B25; border:1px solid #393644; border-radius:17px; }
             QFrame#entryCard:hover { background:#242131; border:1px solid #9875DC; }
-            QFrame#entryCard[selected="true"] { background:#292238; border:1px solid #9875DC; }
-            QLabel#entryName { font-size:17px; font-weight:600; }
-            QLabel#entryDetail { color:#9895A5; font-size:11px; }
-            QLabel#launchMark { color:#BDA1FF; font-size:30px; }
-            QPushButton { background:#262431; border:1px solid #3B3748; border-radius:10px; padding:11px 16px; color:#EEEAF7; font-weight:600; }
+            QFrame#entryCard[selected="true"] { background:#292238; border:2px solid #9875DC; }
+            QLabel#entryName { background:transparent; font-size:21px; font-weight:650; }
+            QLabel#entryDetail { background:transparent; color:#A29EAF; font-size:13px; }
+            QLabel#launchMark { background:transparent; color:#BDA1FF; font-size:34px; font-weight:500; }
+            QPushButton { background:#262431; border:1px solid #3B3748; border-radius:12px; padding:14px 22px; color:#EEEAF7; font-size:14px; font-weight:600; }
             QPushButton:hover { background:#342D45; border-color:#9C7BE1; }
             QPushButton#primary { background:#7654B8; border-color:#9673D7; }
             QPushButton#primary:hover { background:#8968C9; }
             QListWidget { border:0; background:transparent; outline:0; }
-            QListWidget::item { border:0; padding:4px 0; }
+            QListWidget::item { background:transparent; border:0; padding:5px 0; }
+            QScrollBar:vertical { width:8px; background:transparent; margin:4px 0; }
+            QScrollBar::handle:vertical { background:#514A60; border-radius:4px; min-height:36px; }
+            QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical { height:0; }
+            QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical { background:transparent; }
         )");
-        auto *root = new QVBoxLayout(this); root->setContentsMargins(34, 26, 34, 24); root->setSpacing(16);
+        auto *root = new QVBoxLayout(this); root->setContentsMargins(52, 38, 52, 34); root->setSpacing(22);
         auto *top = new QHBoxLayout;
         auto *brand = new QLabel(QStringLiteral("◐  techBoot"), this); brand->setObjectName(QStringLiteral("brand"));
         top->addWidget(brand); top->addStretch();
         auto *clock = new QLabel(this); clock->setObjectName(QStringLiteral("status"));
         clock->setText(QDateTime::currentDateTime().toString(QStringLiteral("ddd, d MMM  ·  HH:mm")));
         top->addWidget(clock); root->addLayout(top);
-        auto *subtitle = new QLabel(QStringLiteral("Choose an operating system"), this); subtitle->setStyleSheet("font-size:27px;font-weight:650;margin-top:8px;");
+        auto *subtitle = new QLabel(QStringLiteral("Choose an operating system"), this); subtitle->setStyleSheet("font-size:34px;font-weight:700;margin-top:12px;");
         root->addWidget(subtitle);
         auto *section = new QLabel(QStringLiteral("AVAILABLE BOOT ENTRIES"), this); section->setObjectName(QStringLiteral("section")); root->addWidget(section);
-        m_list = new QListWidget(this); m_list->setSpacing(7); m_list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel); root->addWidget(m_list, 1);
+        m_list = new QListWidget(this); m_list->setSpacing(10); m_list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel); m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff); m_list->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded); root->addWidget(m_list, 1);
         m_status = new QLabel(this); m_status->setObjectName(QStringLiteral("status")); m_status->setWordWrap(true); root->addWidget(m_status);
-        auto *actions = new QHBoxLayout; actions->setSpacing(9);
+        auto *actions = new QHBoxLayout; actions->setSpacing(12);
         auto *advanced = new QPushButton(QStringLiteral("Advanced startup"), this);
         auto *check = new QPushButton(QStringLiteral("Startup check"), this);
         auto *power = new QPushButton(QStringLiteral("Power  ⏻"), this);
@@ -609,7 +615,7 @@ private:
         }
         m_list->clear();
         for (const auto &e : m_entries) {
-            auto *item = new QListWidgetItem(); item->setSizeHint(QSize(0, 68));
+            auto *item = new QListWidgetItem(); item->setSizeHint(QSize(0, 88));
             m_list->addItem(item); m_list->setItemWidget(item, new EntryWidget(e, m_list));
         }
         if (!m_entries.isEmpty()) m_list->setCurrentRow(0);
@@ -754,6 +760,16 @@ int main(int argc, char **argv) {
         if (QString::fromLocal8Bit(argv[i]) == QStringLiteral("--demo"))
             demoMode = true;
     QApplication app(argc, argv);
-    TechBoot window(demoMode); window.show();
+    TechBoot window(demoMode);
+    // Keep the Linux preview windowed, but use the available desktop area
+    // instead of the old fixed 900x680 prototype dimensions.
+    if (QScreen *screen = app.primaryScreen()) {
+        const QRect area = screen->availableGeometry();
+        const int width = qMin(area.width(), qMax(1100, qRound(area.width() * 0.94)));
+        const int height = qMin(area.height(), qMax(720, qRound(area.height() * 0.92)));
+        window.resize(width, height);
+        window.move(area.center() - QPoint(width / 2, height / 2));
+    }
+    window.show();
     return app.exec();
 }
