@@ -322,6 +322,9 @@ QJsonObject scanDisks(const QString &publicKey) {
             warnings.append(QJsonObject{{"device", path}, {"reason", "could not create temporary mount directory"}});
             continue;
         }
+        // Never let QTemporaryDir recursively clean a path while it might
+        // still be a mountpoint. Remove only the empty directory after umount.
+        temporary.setAutoRemove(false);
         const auto mounted = run("mount", {"-t", fs, "-o", options, "--", path, temporary.path()}, 30000);
         if (mounted.code != 0) {
             warnings.append(QJsonObject{{"device", path}, {"reason", mounted.error.isEmpty() ? mounted.out : mounted.error}});
@@ -352,8 +355,11 @@ QJsonObject scanDisks(const QString &publicKey) {
             }
         }
         const auto unmounted = run("umount", {"--", temporary.path()}, 30000);
-        if (unmounted.code != 0)
+        if (unmounted.code != 0) {
             warnings.append(QJsonObject{{"device", path}, {"reason", "CRITICAL: temporary read-only mount could not be unmounted; inspect manually"}});
+        } else {
+            QDir().rmdir(temporary.path());
+        }
     }
     report.insert("installations", installations); report.insert("devices", devices); report.insert("warnings", warnings);
     return report;
