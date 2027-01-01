@@ -135,6 +135,53 @@ def _safe_manifest_path(relative: str) -> Path | None:
     return Path(*parts)
 
 
+def discover_mounted_roots() -> list[Path]:
+    """Return mounted filesystem roots without mounting or changing anything."""
+    try:
+        proc = subprocess.run(
+            ["findmnt", "--json", "--output", "TARGET,FSTYPE"],
+            check=False, capture_output=True, text=True, timeout=10,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError(f"cannot enumerate mounted filesystems: {exc}") from exc
+    if proc.returncode != 0:
+        raise RuntimeError((proc.stderr or "findmnt failed").strip())
+    try:
+        document = json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"findmnt returned invalid JSON: {exc}") from exc
+
+    pseudo_types = {
+        "autofs", "cgroup", "cgroup2", "configfs", "debugfs", "devpts",
+        "devtmpfs", "fusectl", "mqueue", "overlay", "proc", "pstore",
+        "securityfs", "squashfs", "sysfs", "tracefs", "tmpfs",
+    }
+    found: list[Path] = []
+    seen: set[str] = set()
+
+    def visit(entries: list[dict[str, Any]]) -> None:
+        for entry in entries:
+            target = entry.get("target")
+            fs_type = entry.get("fstype", "")
+            if isinstance(target, str) and fs_type not in pseudo_types:
+                candidate = Path(target)
+                try:
+                    canonical = str(candidate.resolve(strict=True))
+                except OSError:
+                    canonical = ""
+                if canonical and canonical not in seen and candidate.is_dir():
+                    seen.add(canonical)
+                    found.append(Path(canonical))
+            children = entry.get("children", [])
+            if isinstance(children, list):
+                visit(children)
+
+    entries = document.get("filesystems", [])
+    if isinstance(entries, list):
+        visit(entries)
+    return found
+
+
 def assess(root_value: str | Path, public_key_value: str | Path) -> Assessment | None:
     supplied_root = Path(root_value).absolute()
     if _has_symlink_component(supplied_root) or not supplied_root.is_dir():
@@ -405,18 +452,24 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Read-only tOSERK installation assessment (prototype)."
     )
-    parser.add_argument("--root", action="append", default=[], metavar="PATH",
-                        help="already-mounted, read-only candidate tOS root; may be repeated")
+    selection = parser.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--root", action="append", default=[], metavar="PATH",
+                           help="already-mounted, read-only candidate tOS root; may be repeated")
+    selection.add_argument("--discover-mounted", action="store_true",
+                           help="discover already-mounted filesystem roots; never mounts or changes storage")
     parser.add_argument("--public-key", default=str(DEFAULT_PUBLIC_KEY),
                         help="trusted tOS release public key from the tOSERK image")
     parser.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     args = parser.parse_args(argv)
 
-    if not args.root:
-        parser.error("provide at least one already-mounted candidate with --root")
+    try:
+        roots = [Path(value) for value in args.root] if args.root else discover_mounted_roots()
+    except RuntimeError as exc:
+        print(f"Discovery failed: {exc}", file=sys.stderr)
+        return 2
 
     assessments: list[Assessment] = []
-    for value in args.root:
+    for value in roots:
         assessment = assess(value, args.public_key)
         if assessment is not None:
             assessments.append(assessment)
