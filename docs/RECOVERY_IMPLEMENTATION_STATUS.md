@@ -11,6 +11,8 @@ This file separates code that exists in the repository from the target architect
 - tools/toserkscan.py: read-only assessor for candidate tOS roots that have already been mounted by a trusted environment.
 - The assessor checks the tOS release marker, a detached signature over the integrity manifest, manifest format, and SHA-256 hashes for files explicitly listed in that signed manifest.
 - Critical listed-file failures produce a critical assessment; non-critical listed-file failures produce degraded.
+- Format 2 requires explicit `critical_paths`: each declared essential system file must be present in the signed manifest and marked critical. Missing entries or attempts to downgrade them are critical failures.
+- Format 2 checks a closed-world inventory: unlisted files, symlinks, special files, unreadable subtrees, missing inventory roots, and missing declared mutable files are critical failures.
 - JSON output and distinct process exit codes are available for automation.
 - The assessor rejects symlinked path components for the candidate root, release marker, manifest, signature, trusted public key, and listed payload files. Manifest paths must use canonical relative POSIX syntax.
 - Unit tests cover signature/hash behavior and symlink/path rejection cases.
@@ -24,7 +26,7 @@ This file separates code that exists in the repository from the target architect
 - A bootable tOSERK Live image, image signing/release pipeline, boot-chain verification, or independently embedded release trust root.
 - Automatic disk/partition discovery and safe read-only mounting. The current scanner accepts only caller-supplied, already-mounted roots.
 - A signed release manifest generator, release signing integration, key rotation/revocation process, or production trust-root provisioning for tOS. The scanner's default public-key path is only a convention until packaging supplies and protects the key.
-- Closed-world inventory checking for unexpected files. The current scanner verifies only entries present in the signed manifest; it cannot detect omitted or unexpected files unless a future signed manifest format explicitly defines the complete inventory and exclusions.
+- A production release manifest generator and reviewed, complete inventory of every protected OS tree. Format 2 supports closed-world checks, but no production manifest currently proves that all crucial tOS system files are covered.
 - The /base encrypted rebuild vault, transactional techUpdateHelper writer, rollback generations, or tRE read-only consumer.
 - Persistent network lockdown, compromise-state persistence, data-preserving repair orchestration, boot repair, or reinstall workflow.
 - Automated end-to-end recovery tests on disposable virtual disks and real hardware validation.
@@ -34,7 +36,7 @@ This file separates code that exists in the repository from the target architect
 - The scanner is read-only and does not mount, repair, write, erase, or certify an installation.
 - It must run from a separately trusted tOSERK environment with a public key provisioned independently of the candidate installation. A key stored only inside the candidate root is not a trust anchor.
 - A healthy result means only that the checks defined by the supplied signed manifest passed. It is not proof that the OS is malware-free or vulnerability-free.
-- The current manifest format is not yet a complete inventory of the operating system. Do not use the result as authorization for destructive repair, automatic boot, or network unlock.
+- Format 1 manifests are always degraded. Format 2 can detect modifications to every listed critical system file and unexpected files within declared inventory roots, but only if the trusted release process supplies a complete and correct signed inventory. Do not use the current prototype as authorization for destructive repair, automatic boot, or network unlock.
 - If signature verification is unavailable, the manifest or key is missing, or a critical check fails, the candidate must remain untrusted. No override should turn that result into trusted status.
 
 ## Next implementation stages
