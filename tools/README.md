@@ -34,6 +34,20 @@ sudo techBrute recover /dev/sda
 sudo techBrute -g
 ```
 
+## techBoot graphical UEFI menu prototype
+
+A first native C++17/Qt 6 Widgets techBoot application is available in `tools/techboot/`. It reads existing UEFI boot entries through `efibootmgr -v`, displays detected entries with matching tOS, Windows, Fedora, or neutral fallback marks, and shows the entry number and available EFI device-path detail. Double-clicking an entry asks for confirmation, sets the one-time UEFI `BootNext` value, and requests a reboot. It does not delete or reorder firmware entries. The **Startup check** action is read-only; **Advanced startup** reports recovery environments as unavailable until independently bootable entries are actually detected/registered; **Power** offers restart and shutdown.
+
+This is a running-system boot selector prototype, not yet a pre-OS EFI boot manager. It requires a UEFI-booted Linux session, Qt 6 Widgets, `efibootmgr`, and permission to change `BootNext` / request system power actions. Build and install:
+
+```sh
+sudo apt install build-essential cmake g++ qt6-base-dev efibootmgr
+cmake -S tools/techboot -B build/techboot -DCMAKE_BUILD_TYPE=Release
+cmake --build build/techboot --parallel
+sudo cmake --install build/techboot
+sudo techboot
+```
+
 ## Sanitize whole drives or individual partitions
 
 `sanitize /dev/sdX` uses controller-native NVMe/ATA/SCSI sanitize and erases the entire drive. `sanitize /dev/sdX1` targets only that partition. Its Linux `BLKSECDISCARD` backend refuses devices that reject secure discard and never falls back to ordinary discard or host overwrites. The operation is named `sanitize` for both whole-drive and partition targets; backend terminology appears only as technical detail. Partition-table metadata and neighboring partitions are outside the requested range. Secure-discard semantics depend on device firmware and are not forensic proof of every flash cell.
