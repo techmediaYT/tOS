@@ -13,8 +13,9 @@ import json
 import re
 import subprocess
 import sys
+import stat
 from dataclasses import asdict, dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 MANIFEST_REL = Path("usr/lib/tos/integrity.manifest.json")
@@ -43,9 +44,32 @@ class Assessment:
         return result
 
 
+def _has_symlink_component(path: Path) -> bool:
+    """Reject symlinks in every component, not only at the leaf."""
+    absolute = path.absolute()
+    cursor = Path(absolute.anchor)
+    for part in absolute.parts[1:]:
+        cursor = cursor / part
+        try:
+            if cursor.is_symlink():
+                return True
+        except OSError:
+            return True
+    return False
+
+
+def _is_safe_regular_file(path: Path) -> bool:
+    if _has_symlink_component(path):
+        return False
+    try:
+        return stat.S_ISREG(path.lstat().st_mode)
+    except OSError:
+        return False
+
+
 def _read_installation_id(root: Path) -> str | None:
     marker = root / MARKER_REL
-    if not marker.is_file() or marker.is_symlink():
+    if not _is_safe_regular_file(marker):
         return None
     for line in marker.read_text(encoding="utf-8", errors="replace").splitlines():
         if line.startswith("ID="):
@@ -77,14 +101,25 @@ def _verify_signature(manifest: Path, signature: Path, public_key: Path) -> tupl
 
 
 def _safe_manifest_path(relative: str) -> Path | None:
-    candidate = Path(relative)
-    if candidate.is_absolute() or not relative or any(part in {"", ".", ".."} for part in candidate.parts):
+    # The manifest format is POSIX-relative regardless of the host platform.
+    # Reject spellings that pathlib would silently normalize.
+    if (not relative or "\x00" in relative or "\\" in relative
+            or relative.startswith("/") or "//" in relative):
         return None
-    return candidate
+    parts = relative.split("/")
+    if any(part in {"", ".", ".."} for part in parts):
+        return None
+    candidate = PurePosixPath(relative)
+    if candidate.is_absolute() or candidate.as_posix() != relative:
+        return None
+    return Path(*parts)
 
 
 def assess(root_value: str | Path, public_key_value: str | Path) -> Assessment | None:
-    root = Path(root_value).resolve()
+    supplied_root = Path(root_value).absolute()
+    if _has_symlink_component(supplied_root) or not supplied_root.is_dir():
+        return None
+    root = supplied_root
     installation_id = _read_installation_id(root)
     if installation_id is None:
         return None
@@ -94,8 +129,17 @@ def assess(root_value: str | Path, public_key_value: str | Path) -> Assessment |
     signature = root / SIGNATURE_REL
     key = Path(public_key_value)
 
-    if not manifest.is_file() or manifest.is_symlink():
-        result.checks.append(Check("manifest", "critical", "integrity manifest is missing or unsafe"))
+    if not _is_safe_regular_file(manifest):
+        result.checks.append(Check("manifest", "critical",
+                                  "integrity manifest is missing, non-regular, or has a symlinked path component"))
+        return result
+    if not _is_safe_regular_file(signature):
+        result.checks.append(Check("manifest_signature", "critical",
+                                  "detached manifest signature is missing, non-regular, or has a symlinked path component"))
+        return result
+    if not _is_safe_regular_file(key):
+        result.checks.append(Check("trusted_key", "critical",
+                                  "trusted public key is missing, non-regular, or has a symlinked path component"))
         return result
 
     verified, detail = _verify_signature(manifest, signature, key)
@@ -145,10 +189,15 @@ def assess(root_value: str | Path, public_key_value: str | Path) -> Assessment |
         unsafe = False
         for part in rel.parts:
             cursor = cursor / part
-            if cursor.is_symlink():
+            try:
+                mode = cursor.lstat().st_mode
+            except OSError:
                 unsafe = True
                 break
-        if unsafe or not target.is_file():
+            if stat.S_ISLNK(mode):
+                unsafe = True
+                break
+        if unsafe or not target.is_file() or not stat.S_ISREG(target.lstat().st_mode):
             state = "critical" if critical else "degraded"
             result.checks.append(Check(rel_text, state, "file is missing or is a symlink"))
         else:
