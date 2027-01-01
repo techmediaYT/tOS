@@ -46,6 +46,7 @@ class ToserkscanTests(unittest.TestCase):
 
 
     def test_detects_external_gnu_linux_and_disables_reinstall(self):
+        (self.root / "etc/tos-release").unlink()
         (self.root / "etc/os-release").write_text(
             'ID=ubuntu\nNAME="Ubuntu"\nPRETTY_NAME="Ubuntu 26.04 LTS"\n'
         )
@@ -57,6 +58,7 @@ class ToserkscanTests(unittest.TestCase):
         self.assertIn("Reinstall unavailable", result["reinstall_message"])
 
     def test_detects_tde_baked_marker_on_non_tos_linux(self):
+        (self.root / "etc/tos-release").unlink()
         (self.root / "etc/os-release").write_text('ID=fedora\nNAME="Fedora Linux"\n')
         marker = self.root / "var/lib/techde-baked"
         marker.parent.mkdir(parents=True)
@@ -67,6 +69,7 @@ class ToserkscanTests(unittest.TestCase):
         self.assertFalse(result["reinstall_available"])
 
     def test_detects_tde_session_file_but_not_techconfig_alone(self):
+        (self.root / "etc/tos-release").unlink()
         (self.root / "etc/os-release").write_text('ID=debian\nNAME="Debian GNU/Linux"\n')
         session = self.root / "usr/share/wayland-sessions/techcompositor.desktop"
         session.parent.mkdir(parents=True)
