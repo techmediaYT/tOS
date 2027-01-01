@@ -9,6 +9,8 @@
 #include <ctime>
 #include <csignal>
 #include <chrono>
+#include <cmath>
+#include <iomanip>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
