@@ -36,9 +36,9 @@ R run(std::vector<std::string> a,std::chrono::milliseconds timeout=std::chrono::
    ssize_t n=read(p[0],b,sizeof b);
    if(n>0){if(o.size()<1024*1024)o.append(b,std::min<std::size_t>((std::size_t)n,1024*1024-o.size()));}
    else if(n==0)eof=true;
-   else if(errno!=EINTR){kill(c,SIGKILL);timedOut=true;break;}
+   else if(errno!=EINTR){kill(-c,SIGKILL);timedOut=true;break;}
   }
-  if(std::chrono::steady_clock::now()>deadline){kill(c,SIGKILL);timedOut=true;break;}
+  if(std::chrono::steady_clock::now()>deadline){kill(-c,SIGKILL);timedOut=true;break;}
  }
  if(timedOut){while(read(p[0],b,sizeof b)>0){}}
  close(p[0]);int st=0;while(waitpid(c,&st,0)<0&&errno==EINTR){}
