@@ -1,0 +1,25 @@
+name: techBoot build
+on:
+  push:
+    paths:
+      - "tools/techboot/**"
+      - ".github/workflows/techboot-build.yml"
+      - "tools/README.md"
+      - "README.md"
+  pull_request:
+    paths:
+      - "tools/techboot/**"
+      - ".github/workflows/techboot-build.yml"
+      - "tools/README.md"
+      - "README.md"
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Qt 6 build dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake g++ qt6-base-dev
+      - name: Configure
+        run: cmake -S tools/techboot -B build/techboot -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build/techboot --parallel 2
