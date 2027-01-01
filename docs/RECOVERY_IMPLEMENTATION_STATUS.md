@@ -14,6 +14,7 @@ This file separates code that exists in the repository from the target architect
 - Format 2 requires explicit `critical_paths`: each declared essential system file must be present in the signed manifest and marked critical. Missing entries or attempts to downgrade them are critical failures.
 - Format 2 checks a closed-world inventory: unlisted files, symlinks, special files, unreadable subtrees, missing inventory roots, and missing declared mutable files are critical failures.
 - JSON output and distinct process exit codes are available for automation.
+- Assessment results now include a non-authorizing startup recommendation: healthy → Manual Maintenance; degraded → Manual Maintenance with warning; critical → Emergency Recovery diagnostics-only. No recovery writes are exposed by this decision layer.
 - The assessor rejects symlinked path components for the candidate root, release marker, manifest, signature, trusted public key, and listed payload files. Manifest paths must use canonical relative POSIX syntax.
 - `tools/toserkscan-manifest`: Bash release helper that generates a format-2 closed-world inventory, verifies the supplied public/private key pair matches, enforces private-key file permissions, rejects symlinks/special files and missing critical files, and creates a detached OpenSSL signature. It never copies the private key.
 - Unit tests cover signature/hash behavior and symlink/path rejection cases.
