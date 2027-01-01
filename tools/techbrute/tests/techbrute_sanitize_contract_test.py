@@ -11,9 +11,11 @@ for token in ['"nvme","sanitize"', '--sanitize-crypto-scramble', '--sanitize-blo
 for token in ['BLKSECDISCARD', 'SANITIZE-PARTITION', 'I understand this will permanently erase all data on this partition', 'I understand this will permanently erase the system drive']:
  assert token in p, token
 assert 'bool safeMode=false' in s and 'a=="--safe-mode"' in s
-assert 'authorize_system_sanitize(safeMode)' in s
+assert 'authorize_system_sanitize(safeMode)' in s and 'authorize_system_sanitize(safeMode)' in p
 assert 'Are you CERTAIN you want to continue?' in p
 assert '--safe-mode: Are you CERTAIN you want to continue?' in p
-assert 'certainty!="YES"' in p
+assert 'certainty!="YES"' in p and 'second!="YES"' in p
 assert 'authorize_system_sanitize(bool safeMode)' in p
+assert 'if(execute&&!authorize_system_sanitize(safeMode))' in s
+assert 'systemTarget&&!authorize_system_sanitize(safeMode)' in p
 print("PASS: whole-drive and partition sanitize paths are capability-gated, require system-drive certainty confirmations (twice in --safe-mode), typed phrases, and authenticated override.")
