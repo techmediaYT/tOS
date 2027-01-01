@@ -16,11 +16,15 @@ int main() {
     const unsigned char ganged_usb2[9]={9,0x29,4,0x00,0x00,0,0,0,0};
     const unsigned char no_switch_usb2[9]={9,0x29,4,0x02,0x00,0,0,0,0};
     const unsigned char individual_usb3[12]={12,0x2A,4,0x01,0x00,0,0,0,0,0,0,0};
+    const unsigned char large_usb2[11]={11,0x29,8,0x01,0x00,0,0,0,0,0,0};
+    const unsigned char large_usb3[13]={13,0x2A,8,0x01,0x00,0,0,0,0,0,0,0,0};
     assert(techport::hub_supports_individual_power(individual_usb2,sizeof(individual_usb2),3,error));
     assert(!techport::hub_supports_individual_power(ganged_usb2,sizeof(ganged_usb2),3,error));
     assert(!techport::hub_supports_individual_power(no_switch_usb2,sizeof(no_switch_usb2),3,error));
     assert(!techport::hub_supports_individual_power(individual_usb2,sizeof(individual_usb2),5,error));
     assert(techport::hub_supports_individual_power(individual_usb3,sizeof(individual_usb3),4,error));
+    assert(techport::hub_supports_individual_power(large_usb2,sizeof(large_usb2),8,error));
+    assert(techport::hub_supports_individual_power(large_usb3,sizeof(large_usb3),8,error));
 
     techport::HubPortState state{};
     const unsigned char usb2_powered[4]={0x00,0x01,0,0};
