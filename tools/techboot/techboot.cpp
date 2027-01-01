@@ -19,6 +19,7 @@
 #include <QDialogButtonBox>
 #include <QTextEdit>
 #include <QTimer>
+#include <QFile>
 #include <QFileInfo>
 #include <QPixmap>
 #include <QStringList>
@@ -66,7 +67,7 @@ static QVector<BootEntry> discoverEntries(QString *diagnostic) {
         e.active = !m.captured(2).isEmpty();
         e.name = m.captured(3).trimmed();
         if (e.name.isEmpty()) continue;
-        const QRegularExpression gptGuid(QStringLiteral(R"(HD\\(\\d+,GPT,([0-9A-Fa-f-]{36}),)"), QRegularExpression::CaseInsensitiveOption);
+        const QRegularExpression gptGuid(QStringLiteral(R"(HD\(\d+,GPT,([0-9A-Fa-f-]{36}),)"), QRegularExpression::CaseInsensitiveOption);
         const auto guidMatch = gptGuid.match(line);
         if (guidMatch.hasMatch()) e.espPartUuid = guidMatch.captured(1);
         const int hd = line.indexOf(QStringLiteral("HD("));
@@ -134,6 +135,7 @@ static QString resolveDistroLogo(const QString &label) {
     const QStringList roots = {
         QStringLiteral("/usr/share/techBoot/logos"),
         QStringLiteral("/usr/local/share/techBoot/logos"),
+        QStringLiteral("/var/cache/techBoot/logos"),
         QStringLiteral("/usr/share/pixmaps"),
         QStringLiteral("/usr/share/icons/hicolor/256x256/apps"),
         QStringLiteral("/usr/share/icons/hicolor/128x128/apps"),
@@ -345,6 +347,12 @@ static QString cacheExternalDistroLogo(const BootEntry &entry) {
     QSaveFile cacheFile(cachePath);
     if (!cacheFile.open(QIODevice::WriteOnly) || !decoded.save(&cacheFile, "PNG") || !cacheFile.commit())
         return {};
+    const QString entryId = normalizedId(entry.name);
+    if (!entryId.isEmpty() && entryId != distroId) {
+        QSaveFile entryCache(cacheDir + QLatin1Char('/') + entryId + QStringLiteral(".png"));
+        if (entryCache.open(QIODevice::WriteOnly) && decoded.save(&entryCache, "PNG"))
+            entryCache.commit();
+    }
     return cachePath;
 }
 
