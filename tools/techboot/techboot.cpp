@@ -240,6 +240,39 @@ static QString resolveRootDevice(const QString &rootSpec) {
     return {};
 }
 
+static bool mountRootReadOnly(const QString &device, const QString &mountPoint) {
+    QString fsType;
+    if (!runCommandOk(QStringLiteral("blkid"),
+                      {QStringLiteral("-s"), QStringLiteral("TYPE"), QStringLiteral("-o"),
+                       QStringLiteral("value"), device}, &fsType))
+        return false;
+    fsType = fsType.trimmed().toLower();
+    QString options;
+    if (fsType == QStringLiteral("ext2") || fsType == QStringLiteral("ext3") ||
+        fsType == QStringLiteral("ext4"))
+        options = QStringLiteral("ro,noload,nosuid,nodev,noexec");
+    else if (fsType == QStringLiteral("btrfs"))
+        options = QStringLiteral("ro,nologreplay,nosuid,nodev,noexec");
+    else if (fsType == QStringLiteral("xfs"))
+        options = QStringLiteral("ro,norecovery,nosuid,nodev,noexec");
+    else if (fsType == QStringLiteral("vfat") || fsType == QStringLiteral("fat") ||
+             fsType == QStringLiteral("exfat") || fsType == QStringLiteral("ntfs") ||
+             fsType == QStringLiteral("ntfs3") || fsType == QStringLiteral("squashfs"))
+        options = QStringLiteral("ro,nosuid,nodev,noexec");
+    else
+        return false; // Unknown, encrypted, layered, or unsupported filesystems fail closed.
+
+    QString mountedAt;
+    if (runCommandOk(QStringLiteral("findmnt"),
+                     {QStringLiteral("--noheadings"), QStringLiteral("--source"), device,
+                      QStringLiteral("--output"), QStringLiteral("TARGET")}, &mountedAt) &&
+        !mountedAt.trimmed().isEmpty())
+        return false; // Do not mount a filesystem that is already mounted elsewhere.
+
+    return runCommandOk(QStringLiteral("mount"),
+                        {QStringLiteral("-o"), options, device, mountPoint});
+}
+
 static QString osReleaseValue(const QString &contents, const QString &key) {
     const QRegularExpression re(QStringLiteral("^") + QRegularExpression::escape(key) +
                                 QStringLiteral("=(.*)$"), QRegularExpression::MultilineOption);
@@ -281,14 +314,17 @@ static QString cacheExternalDistroLogo(const BootEntry &entry) {
     QTemporaryDir rootMount(QStringLiteral("/tmp/techboot-root-XXXXXX"));
     if (!rootMount.isValid()) return {};
     rootMount.setAutoRemove(false);
-    if (!runCommandOk(QStringLiteral("mount"),
-                      {QStringLiteral("-o"), QStringLiteral("ro,nosuid,nodev,noexec"),
-                       rootDevice, rootMount.path()}))
-        return {};
+    if (!mountRootReadOnly(rootDevice, rootMount.path())) return {};
 
     QString logoPath;
     QString distroId;
-    QFile osRelease(rootMount.path() + QStringLiteral("/etc/os-release"));
+    const QString osReleasePath = rootMount.path() + QStringLiteral("/etc/os-release");
+    const QString canonicalOsRelease = QFileInfo(osReleasePath).canonicalFilePath();
+    const QString canonicalRoot = QFileInfo(rootMount.path()).canonicalFilePath() + QLatin1Char('/');
+    QFile osRelease;
+    if (!canonicalOsRelease.isEmpty() && canonicalOsRelease.startsWith(canonicalRoot))
+        osRelease.setFileName(canonicalOsRelease);
+    if (osRelease.fileName().isEmpty()) return {};
     if (osRelease.open(QIODevice::ReadOnly) && osRelease.size() <= 65536) {
         const QString release = QString::fromUtf8(osRelease.readAll());
         distroId = normalizedId(osReleaseValue(release, QStringLiteral("ID")));
@@ -360,9 +396,16 @@ class OsMark final : public QWidget {
 public:
     explicit OsMark(const BootEntry &entry, QWidget *parent = nullptr) : QWidget(parent), m_name(entry.name) {
         setFixedSize(42, 42);
-        QString logoPath = resolveDistroLogo(m_name);
-        if (logoPath.isEmpty()) logoPath = cacheExternalDistroLogo(entry);
-        if (!logoPath.isEmpty()) m_logo.load(logoPath);
+        const QString logoPath = resolveDistroLogo(m_name);
+        if (!logoPath.isEmpty()) {
+            m_logo.load(logoPath);
+        } else if (!entry.espPartUuid.isEmpty()) {
+            // Defer potentially slow disk discovery until the menu has painted.
+            QTimer::singleShot(0, this, [this, entry] {
+                const QString discovered = cacheExternalDistroLogo(entry);
+                if (!discovered.isEmpty() && m_logo.load(discovered)) update();
+            });
+        }
     }
 protected:
     void paintEvent(QPaintEvent *) override {
