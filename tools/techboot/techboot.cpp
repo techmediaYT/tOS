@@ -499,7 +499,7 @@ private: BootEntry m_entry;
 
 class TechBoot final : public QWidget {
 public:
-    TechBoot() {
+    explicit TechBoot(bool demoMode = false) : m_demoMode(demoMode) {
         setWindowTitle(QStringLiteral("techBoot"));
         setMinimumSize(760, 560);
         resize(900, 680);
@@ -540,7 +540,9 @@ public:
         auto *refresh = new QPushButton(QStringLiteral("↻"), this); refresh->setToolTip(QStringLiteral("Refresh firmware entries"));
         actions->addWidget(advanced); actions->addWidget(check); actions->addStretch(); actions->addWidget(boot); actions->addWidget(refresh); actions->addWidget(power);
         root->addLayout(actions);
-        auto *hint = new QLabel(QStringLiteral("UEFI-first  ·  Existing firmware entries are preserved"), this); hint->setObjectName(QStringLiteral("status")); root->addWidget(hint);
+        auto *hint = new QLabel(m_demoMode
+            ? QStringLiteral("DEMO MODE  ·  Simulated entries  ·  No firmware or power actions")
+            : QStringLiteral("UEFI-first  ·  Existing firmware entries are preserved"), this); hint->setObjectName(QStringLiteral("status")); root->addWidget(hint);
         connect(refresh, &QPushButton::clicked, this, [this, boot]{ refreshEntries(); boot->setEnabled(false); });
         connect(m_list, &QListWidget::currentRowChanged, boot, [boot](int row){ boot->setEnabled(row >= 0); });
         connect(boot, &QPushButton::clicked, this, [this]{ if (auto *item = m_list->currentItem()) launch(item); });
@@ -554,8 +556,22 @@ private:
     QListWidget *m_list = nullptr;
     QLabel *m_status = nullptr;
     QVector<BootEntry> m_entries;
+    bool m_demoMode = false;
     void refreshEntries() {
-        QString d; m_entries = discoverEntries(&d); m_list->clear();
+        QString d;
+        if (m_demoMode) {
+            m_entries = {
+                {QStringLiteral("0001"), QStringLiteral("tOS — techOperatingSystem"), QStringLiteral("DEMO"), {}, true},
+                {QStringLiteral("0002"), QStringLiteral("Fedora Linux"), QStringLiteral("DEMO"), {}, true},
+                {QStringLiteral("0003"), QStringLiteral("Windows Boot Manager"), QStringLiteral("DEMO"), {}, true},
+                {QStringLiteral("0004"), QStringLiteral("Ubuntu"), QStringLiteral("DEMO"), {}, true},
+                {QStringLiteral("0005"), QStringLiteral("UEFI USB Recovery"), QStringLiteral("DEMO"), {}, true}
+            };
+            d = QStringLiteral("Demo mode: sample boot entries are simulated; no firmware variables are read or changed.");
+        } else {
+            m_entries = discoverEntries(&d);
+        }
+        m_list->clear();
         for (const auto &e : m_entries) {
             auto *item = new QListWidgetItem(); item->setSizeHint(QSize(0, 68));
             m_list->addItem(item); m_list->setItemWidget(item, new EntryWidget(e, m_list));
@@ -567,6 +583,11 @@ private:
         bootEntry(m_entries.at(i));
     }
     void bootEntry(const BootEntry &e) {
+        if (m_demoMode) {
+            QMessageBox::information(this, QStringLiteral("Demo boot"),
+                QStringLiteral("This is a simulated launch of %1. No BootNext variable was written and no restart was requested.").arg(e.name));
+            return;
+        }
         const auto answer = QMessageBox::warning(this, QStringLiteral("Boot %1?").arg(e.name),
             QStringLiteral("The next reboot will select UEFI entry %1 (%2). techBoot will only set BootNext; it will not delete or reorder any firmware entries. Continue?").arg(e.number, e.name),
             QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
@@ -671,6 +692,11 @@ private:
         QMessageBox::information(this, QStringLiteral("Startup check"), report);
     }
     void powerMenu() {
+        if (m_demoMode) {
+            QMessageBox::information(this, QStringLiteral("Demo power menu"),
+                QStringLiteral("Power actions are disabled in demo mode."));
+            return;
+        }
         // Power is intentionally limited to the two actions in the tBoard mockup.
         // Firmware setup and recovery tools live under Advanced startup.
         QMessageBox box(QMessageBox::Question, QStringLiteral("Power"), QStringLiteral("Restart or shut down this computer?"), QMessageBox::NoButton, this);
@@ -684,7 +710,11 @@ private:
 };
 
 int main(int argc, char **argv) {
+    bool demoMode = false;
+    for (int i = 1; i < argc; ++i)
+        if (QString::fromLocal8Bit(argv[i]) == QStringLiteral("--demo"))
+            demoMode = true;
     QApplication app(argc, argv);
-    TechBoot window; window.show();
+    TechBoot window(demoMode); window.show();
     return app.exec();
 }
