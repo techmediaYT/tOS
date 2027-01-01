@@ -130,6 +130,11 @@ static QStringList distroLogoIds(const QString &label) {
     return ids;
 }
 
+static QStringList logoFileStems(const QString &id) {
+    return {id, id + QStringLiteral("-logo"), id + QStringLiteral("-logo-icon"),
+            id + QStringLiteral("-icon")};
+}
+
 static QString resolveDistroLogo(const QString &label) {
     const QStringList ids = distroLogoIds(label);
     const QStringList roots = {
@@ -145,11 +150,13 @@ static QString resolveDistroLogo(const QString &label) {
     };
     const QStringList suffixes = {QStringLiteral(".png"), QStringLiteral(".webp"), QStringLiteral(".jpg"), QStringLiteral(".jpeg")};
     for (const QString &id : ids) {
-        for (const QString &root : roots) {
-            for (const QString &suffix : suffixes) {
-                const QString path = root + QLatin1Char('/') + id + suffix;
-                const QFileInfo candidate(path);
-                if (candidate.isFile() && candidate.isReadable()) return path;
+        for (const QString &stem : logoFileStems(id)) {
+            for (const QString &root : roots) {
+                for (const QString &suffix : suffixes) {
+                    const QString path = root + QLatin1Char('/') + stem + suffix;
+                    const QFileInfo candidate(path);
+                    if (candidate.isFile() && candidate.isReadable()) return path;
+                }
             }
         }
     }
@@ -352,17 +359,20 @@ static QString cacheExternalDistroLogo(const BootEntry &entry) {
         const QStringList suffixes = {QStringLiteral(".png"), QStringLiteral(".webp"),
                                        QStringLiteral(".jpg"), QStringLiteral(".jpeg")};
         for (const QString &id : ids) {
-            for (const QString &root : roots) {
-                for (const QString &suffix : suffixes) {
-                    const QString candidatePath = rootMount.path() + root + QLatin1Char('/') + id + suffix;
-                    const QFileInfo candidate(candidatePath);
-                    if (!candidate.isFile() || !candidate.isReadable() || candidate.size() > 4 * 1024 * 1024)
-                        continue;
-                    const QString canonical = candidate.canonicalFilePath();
-                    const QString mountPrefix = QFileInfo(rootMount.path()).canonicalFilePath() + QLatin1Char('/');
-                    if (!canonical.startsWith(mountPrefix)) continue;
-                    logoPath = canonical;
-                    break;
+            for (const QString &stem : logoFileStems(id)) {
+                for (const QString &root : roots) {
+                    for (const QString &suffix : suffixes) {
+                        const QString candidatePath = rootMount.path() + root + QLatin1Char('/') + stem + suffix;
+                        const QFileInfo candidate(candidatePath);
+                        if (!candidate.isFile() || !candidate.isReadable() || candidate.size() > 4 * 1024 * 1024)
+                            continue;
+                        const QString canonical = candidate.canonicalFilePath();
+                        const QString mountPrefix = QFileInfo(rootMount.path()).canonicalFilePath() + QLatin1Char('/');
+                        if (!canonical.startsWith(mountPrefix)) continue;
+                        logoPath = canonical;
+                        break;
+                    }
+                    if (!logoPath.isEmpty()) break;
                 }
                 if (!logoPath.isEmpty()) break;
             }
