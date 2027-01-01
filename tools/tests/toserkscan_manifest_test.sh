@@ -7,7 +7,8 @@ trap 'rm -rf "$tmp"' EXIT
 root="$tmp/root"
 keys="$tmp/keys"
 out="$tmp/release"
-mkdir -p "$root/usr/bin" "$root/var/lib/tos" "$keys" "$out"
+mkdir -p "$root/etc" "$root/usr/bin" "$root/usr/lib/tos" "$root/var/lib/tos" "$keys" "$out"
+printf 'ID=tos\\n' > "$root/etc/tos-release"
 printf '#!/bin/sh\nexit 0\n' > "$root/usr/bin/techconfig"
 printf 'runtime\n' > "$root/var/lib/tos/runtime-state"
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$keys/release-private.pem" >/dev/null 2>&1
@@ -31,7 +32,12 @@ jq -e '
   (.mutable_paths == ["var/lib/tos/runtime-state"]) and
   ([.files[] | select(.path == "usr/bin/techconfig" and .critical == true)] | length == 1) and
   ([.files[] | select(.path == "var/lib/tos/runtime-state")] | length == 0)
-' "$out/integrity.manifest.json" >/dev/null
+ ' "$out/integrity.manifest.json" >/dev/null
+
+install -m 0644 "$out/integrity.manifest.json" "$root/usr/lib/tos/integrity.manifest.json"
+install -m 0644 "$out/integrity.manifest.json.sig" "$root/usr/lib/tos/integrity.manifest.sig"
+python3 "$repo_root/tools/toserkscan.py" --root "$root" --public-key "$keys/release-public.pem" --json \
+  | jq -e '.[0].status == "healthy" and .[0].recommended_mode == "manual-maintenance"' >/dev/null
 
 # An unexpected symlink must prevent manifest creation.
 ln -s /etc/passwd "$root/usr/bin/unexpected-link"
