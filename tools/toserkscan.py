@@ -40,8 +40,18 @@ class Assessment:
     status: str
     checks: list[Check] = field(default_factory=list)
 
+    @property
+    def recommended_mode(self) -> str:
+        # This is a UI/startup recommendation only. It never authorizes writes.
+        if self.status == "healthy":
+            return "manual-maintenance"
+        if self.status == "degraded":
+            return "manual-maintenance-warning"
+        return "emergency-recovery-diagnostics-only"
+
     def to_dict(self) -> dict[str, Any]:
         result = asdict(self)
+        result["recommended_mode"] = self.recommended_mode
         return result
 
 
