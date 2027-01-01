@@ -412,6 +412,10 @@ QJsonObject integrityAssessment(const QString &root, const QString &publicKey) {
     }
     const QJsonObject object = doc.object();
     const int format = object.value("format").toInt(1);
+    if (format != 1 && format != 2) {
+        add("manifest_format", "critical", "unsupported signed manifest format");
+        return {{"status", "critical"}, {"recommended_mode", "emergency-recovery-diagnostics-only"}, {"checks", checks}};
+    }
     QSet<QString> seen;
     bool criticalFailure = false, degraded = false;
     for (const QJsonValue &entryValue : object.value("files").toArray()) {
