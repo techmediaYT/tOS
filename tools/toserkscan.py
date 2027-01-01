@@ -137,7 +137,15 @@ def assess(root_value: str | Path, public_key_value: str | Path) -> Assessment |
     result = Assessment(str(root), installation_id, "critical")
     manifest = root / MANIFEST_REL
     signature = root / SIGNATURE_REL
-    key = Path(public_key_value)
+    key = Path(public_key_value).absolute()
+    try:
+        key.relative_to(root)
+    except ValueError:
+        pass
+    else:
+        result.checks.append(Check("trusted_key", "critical",
+                                  "trusted public key must be provisioned outside the candidate installation"))
+        return result
 
     if not _is_safe_regular_file(manifest):
         result.checks.append(Check("manifest", "critical",
@@ -341,7 +349,7 @@ def main(argv: list[str] | None = None) -> int:
         description="Read-only tOSERK installation assessment (prototype)."
     )
     parser.add_argument("--root", action="append", default=[], metavar="PATH",
-                        help="already-mounted candidate tOS root; may be repeated")
+                        help="already-mounted, read-only candidate tOS root; may be repeated")
     parser.add_argument("--public-key", default=str(DEFAULT_PUBLIC_KEY),
                         help="trusted tOS release public key from the tOSERK image")
     parser.add_argument("--json", action="store_true", help="emit machine-readable JSON")
