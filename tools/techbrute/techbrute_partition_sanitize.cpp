@@ -40,8 +40,9 @@ bool authorize_system_sanitize(bool safeMode){
  std::cerr<<"SYSTEM SANITIZE OVERRIDE AUTHORIZED.\n";return true;
 }
 int sanitize_partition(const std::string& path,int argc,char** argv){
- std::string method="secure-discard";bool execute=false,safeMode=false;
- for(int i=3;i<argc;i++){std::string a=argv[i];if(a=="--execute")execute=true;else if(a=="--dry-run")execute=false;else if(a=="--safe-mode")safeMode=true;else if(a=="--method"&&i+1<argc)method=argv[++i];else throw std::runtime_error("unknown partition sanitize option: "+a);}
+ std::string method="secure-discard";bool execute=false,safeMode=false,multiPass=false;
+ for(int i=3;i<argc;i++){std::string a=argv[i];if(a=="--execute")execute=true;else if(a=="--dry-run")execute=false;else if(a=="--safe-mode")safeMode=true;else if(a=="--multi-pass")multiPass=true;else if(a=="--method"&&i+1<argc)method=argv[++i];else throw std::runtime_error("unknown partition sanitize option: "+a);}
+ if(multiPass)throw std::runtime_error("OPERATION FORBIDDEN: --multi-pass is not supported for partition sanitization. It cannot be used to repeat secure discard or bypass system-drive restrictions.");
  if(method!="secure-discard")throw std::runtime_error("partition sanitize supports only --method secure-discard; controller sanitize commands erase the entire drive");
  struct stat st{};if(stat(path.c_str(),&st)||!S_ISBLK(st.st_mode))throw std::runtime_error("partition target is not a block device");
  auto info=command({"lsblk","-P","-b","-o","PATH,TYPE,PKNAME,RO,SIZE,MOUNTPOINTS",path});
