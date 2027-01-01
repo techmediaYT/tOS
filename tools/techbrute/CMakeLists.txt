@@ -22,7 +22,7 @@ target_compile_options(techpowerdetector-exit-notify PRIVATE -Wall -Wextra -Wped
 install(TARGETS techpowerdetector-exit-notify RUNTIME DESTINATION bin)
 
 # Independent policy broker owns the privileged USB port-control boundary.
-add_executable(techportbroker techportbroker.cpp techportbroker_hardware.cpp)
+add_executable(techportbroker techportbroker.cpp techportbroker_hardware.cpp techportbroker_sensors.cpp)
 target_compile_options(techportbroker PRIVATE -Wall -Wextra -Wpedantic)
 install(TARGETS techportbroker RUNTIME DESTINATION bin)
 install(FILES techportbroker.service DESTINATION lib/systemd/system)
