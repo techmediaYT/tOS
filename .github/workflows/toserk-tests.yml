@@ -3,13 +3,17 @@ name: tOSERK scanner tests
 on:
   push:
     paths:
-      - "tools/**"
-      - "tests/**"
+      - "tools/toserkscan/**"
+      - "tools/toserkscan-manifest"
+      - "docs/**"
+      - "README.md"
       - ".github/workflows/toserk-tests.yml"
   pull_request:
     paths:
-      - "tools/**"
-      - "tests/**"
+      - "tools/toserkscan/**"
+      - "tools/toserkscan-manifest"
+      - "docs/**"
+      - "README.md"
       - ".github/workflows/toserk-tests.yml"
   workflow_dispatch:
 
@@ -21,16 +25,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install manifest-generation test dependency
+      - name: Install native scanner build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y jq
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Run unit tests
-        run: python -m unittest discover -s tests -v
+          sudo apt-get install -y cmake g++ qt6-base-dev
+      - name: Configure native scanner
+        run: cmake -S tools/toserkscan -B build/toserkscan -DCMAKE_BUILD_TYPE=Release
+      - name: Build native scanner
+        run: cmake --build build/toserkscan --parallel
+      - name: Test native scanner
+        run: bash tools/toserkscan/tests/native-scanner-test.sh build/toserkscan/toserkscan
       - name: Check CLI help
-        run: python tools/toserkscan.py --help
+        run: build/toserkscan/toserkscan --help
       - name: Test signed manifest generator
-        run: bash tools/tests/toserkscan_manifest_test.sh
+        run: |
+          sudo apt-get install -y jq
+          bash tools/tests/toserkscan_manifest_test.sh
