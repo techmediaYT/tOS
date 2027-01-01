@@ -2,6 +2,7 @@
 set -eu
 bin="$1"
 [ -x "$bin" ] || { echo "usage: techdesv-test.sh /path/to/techbrute" >&2; exit 2; }
+"$bin" desv-assess --help | grep -q "Read-only assessment"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 mkdir -p "$tmp/bin"
