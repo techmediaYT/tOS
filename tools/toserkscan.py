@@ -397,6 +397,26 @@ def scan_disks(public_key_value: str | Path) -> dict[str, Any]:
                 report["warnings"].append({"device": path_value, "reason": f"Read-only mount failed: {detail}"})
                 continue
             mounted = True
+            try:
+                verify_mount = subprocess.run(
+                    ["findmnt", "--noheadings", "--output", "OPTIONS", "--target", str(mount_dir)],
+                    check=False, capture_output=True, text=True, timeout=10,
+                )
+            except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
+                report["warnings"].append({
+                    "device": path_value,
+                    "reason": f"CRITICAL: could not verify temporary mount is read-only: {exc}"
+                })
+                continue
+            verified_options = {
+                item.strip() for item in verify_mount.stdout.strip().split(",") if item.strip()
+            }
+            if verify_mount.returncode != 0 or "ro" not in verified_options or not mount_dir.is_mount():
+                report["warnings"].append({
+                    "device": path_value,
+                    "reason": "CRITICAL: temporary mount could not be independently verified as read-only; filesystem contents were not inspected."
+                })
+                continue
             inspect_root(mount_dir, device_info)
         finally:
             if mounted:
