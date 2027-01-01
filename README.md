@@ -12,7 +12,9 @@ This repository contains the tOS project entry point and recovery tooling.
 Dependencies on Debian/Ubuntu:
 
 ```sh
-sudo apt install build-essential cmake libpam0g-dev coreutils util-linux smartmontools gddrescue testdisk sleuthkit
+sudo apt install build-essential cmake libpam0g-dev coreutils util-linux smartmontools gddrescue testdisk sleuthkit hdparm sg3-utils
+# Optional: NVMe controller-native sanitize support
+sudo apt install nvme-cli
 # Optional: Qt 6 GUI with compositor-owned techBlur on Wayland
 sudo apt install qt6-base-dev qt6-wayland-dev qt6-wayland-private-dev qt6-base-private-dev
 # Optional: native Wayland techBlur integration and Qt private platform interface
@@ -37,6 +39,8 @@ Commands:
 
 ```sh
 techbrute inventory
+sudo techBrute sanitize /dev/sdX --method auto --dry-run\nsudo techBrute sanitize /dev/sdX1 --method secure-discard --dry-run  # partition only
+# Review the target and method, then run with --execute for the typed serial confirmation
 techbrute health /dev/sdX
 techbrute device-state /dev/sdX [expected-VID:PID]
 sudo techbrute port-request 1-2 STATUS

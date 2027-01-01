@@ -1,0 +1,111 @@
+#include <algorithm>
+#include <chrono>
+#include <cctype>
+#include <filesystem>
+#include <iostream>
+#include <regex>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include "techbrute_partition_sanitize.h"
+namespace fs=std::filesystem;
+namespace {
+struct R{int rc;std::string out;};
+R run(std::vector<std::string> a){
+ int p[2];if(pipe(p))throw std::runtime_error("pipe failed");pid_t c=fork();if(c<0)throw std::runtime_error("fork failed");
+ if(!c){dup2(p[1],1);dup2(p[1],2);close(p[0]);close(p[1]);std::vector<char*>v;for(auto&s:a)v.push_back(s.data());v.push_back(nullptr);execvp(v[0],v.data());_exit(127);}
+ close(p[1]);std::string o;char b[4096];ssize_t n;while((n=read(p[0],b,sizeof b))>0)o.append(b,(size_t)n);close(p[0]);int st=0;while(waitpid(c,&st,0)<0){}return{WIFEXITED(st)?WEXITSTATUS(st):128,o};
+}
+std::string fld(const std::string&s,const std::string&k){auto p=s.find(k+"=\"");if(p==s.npos)return{};p+=k.size()+2;auto e=s.find('"',p);return e==s.npos?"":s.substr(p,e-p);}
+std::string low(std::string s){for(char&c:s)c=(char)std::tolower((unsigned char)c);return s;}
+std::string nvme_ctrl(const std::string&s){std::smatch m;if(std::regex_match(s,m,std::regex(R"(^(/dev/nvme[0-9]+)n[0-9]+$)")))return m[1];return{};}
+bool scsi_sanitize_supported(const std::string&d,int sa){
+ auto r=run({"sg_opcodes","--opcode=0x48","--sa="+std::to_string(sa),d});
+ return r.rc==0 && r.out.find("Command supported")!=std::string::npos;
+}
+void wait_nvme(const std::string&d){
+ auto end=std::chrono::steady_clock::now()+std::chrono::hours(24);
+ for(;;){auto r=run({"nvme","sanitize-log","-H",d});std::smatch m;
+  if(r.rc||!std::regex_search(r.out,m,std::regex(R"(Sanitize Status\s*\(SSTAT\)\s*:\s*0x([0-9a-fA-F]+))",std::regex::icase)))throw std::runtime_error("NVMe sanitize status unavailable: "+r.out);
+  int s=std::stoi(m[1],nullptr,16);if((s&7)==1){std::cout<<"NVMe reports sanitize complete (SSTAT=0x"<<std::hex<<s<<std::dec<<").\n";return;}
+  if((s&7)==3)throw std::runtime_error("NVMe reports sanitize failure");
+  if(std::chrono::steady_clock::now()>end)throw std::runtime_error("NVMe sanitize timed out; device may still be sanitizing");
+  std::cout<<"NVMe sanitize in progress; checking again in 10 seconds.\n";std::this_thread::sleep_for(std::chrono::seconds(10));
+ }
+}
+void wait_ata(const std::string&d){
+ auto end=std::chrono::steady_clock::now()+std::chrono::hours(24);
+ for(;;){auto r=run({"hdparm","--sanitize-status",d});auto s=low(r.out);if(r.rc)throw std::runtime_error("ATA sanitize status failed: "+r.out);
+  if(s.find("last sanitize operation completed without error")!=s.npos){std::cout<<"ATA reports sanitize completed without error.\n";return;}
+  if(s.find("sanitize operation failed")!=s.npos)throw std::runtime_error("ATA reports sanitize failure: "+r.out);
+  if(std::chrono::steady_clock::now()>end)throw std::runtime_error("ATA sanitize timed out; device may still be sanitizing");
+  std::cout<<"ATA sanitize in progress; checking again in 10 seconds.\n";std::this_thread::sleep_for(std::chrono::seconds(10));
+ }
+}
+}
+namespace techbrute {
+int sanitize(int argc,char**argv){
+ if(geteuid()!=0)throw std::runtime_error("sanitize requires root; run with sudo");
+ if(argc<3)throw std::runtime_error("usage: sudo techBrute sanitize /dev/sdX [--method auto|crypto|block] [--dry-run|--execute]");
+ std::string path=argv[2],method="auto";bool execute=false,safeMode=false;
+ for(int i=3;i<argc;i++){std::string a=argv[i];if(a=="--execute")execute=true;else if(a=="--dry-run")execute=false;else if(a=="--safe-mode")safeMode=true;else if(a=="--method"&&i+1<argc)method=argv[++i];else throw std::runtime_error("unknown sanitize option: "+a);}
+ if(method!="auto"&&method!="crypto"&&method!="block"&&method!="secure-discard")throw std::runtime_error("--method must be auto, crypto, block, or secure-discard");
+ std::error_code ec;auto dev=fs::canonical(path,ec);struct stat st{};if(ec||stat(dev.c_str(),&st)||!S_ISBLK(st.st_mode))throw std::runtime_error("target must be an existing whole block device");
+ auto inv=run({"lsblk","-P","-b","-o","PATH,TYPE,MODEL,SERIAL,TRAN,RO,MAJ:MIN",dev.string()});if(inv.rc)throw std::runtime_error("lsblk failed");
+ std::istringstream rows(inv.out);std::string row,type,model,serial,tran,ro,mm;
+ while(std::getline(rows,row))if(fld(row,"PATH")==dev.string()){type=fld(row,"TYPE");model=fld(row,"MODEL");serial=fld(row,"SERIAL");tran=low(fld(row,"TRAN"));ro=fld(row,"RO");mm=fld(row,"MAJ:MIN");break;}
+ if(type=="part") return sanitize_partition(dev.string(),argc,argv);
+ if(type!="disk")throw std::runtime_error("target must be a whole disk or a directly addressable partition");
+ if(method=="secure-discard")throw std::runtime_error("--method secure-discard is partition-only; whole drives use controller-native sanitize");
+ if(ro!="0")throw std::runtime_error("target is read-only or its writable state cannot be verified");
+ if(serial.empty())throw std::runtime_error("device serial unavailable; refusing destructive operation without stable identity");
+ bool scsiTransport=(tran=="usb"||tran=="sas"||tran=="scsi");
+ if(tran!="nvme"&&tran!="sata"&&tran!="ata"&&!scsiTransport)throw std::runtime_error("unsupported or unverified transport '"+tran+"'; no weaker erase fallback");
+ auto root=run({"findmnt","-n","-o","SOURCE","/"});if(root.rc||root.out.empty())throw std::runtime_error("cannot identify running system device; refusing sanitize");
+ auto rootdev=root.out.substr(0,root.out.find_first_of("\r\n"));
+ auto ta=run({"lsblk","-s","-nrpo","MAJ:MIN",dev.string()});auto ra=run({"lsblk","-s","-nrpo","MAJ:MIN",rootdev});if(ta.rc||ra.rc)throw std::runtime_error("cannot resolve physical ancestry; refusing sanitize");
+ std::istringstream ti(ta.out),ri(ra.out);std::vector<std::string> ids;std::string id;while(ti>>id)ids.push_back(id);bool systemTarget=false;while(ri>>id)if(std::find(ids.begin(),ids.end(),id)!=ids.end())systemTarget=true;
+ if(systemTarget)std::cerr<<"WARNING: this is the running system drive. Sanitizing it can immediately crash or permanently destroy this OS.\\n";
+ auto mp=run({"lsblk","-nrpo","MOUNTPOINT",dev.string()});if(mp.rc)throw std::runtime_error("cannot verify mount state");std::istringstream mi(mp.out);std::string ml;while(std::getline(mi,ml))if(!ml.empty()&&!systemTarget)throw std::runtime_error("target or a child partition is mounted; unmount all partitions first");
+ auto holders=fs::path("/sys/class/block")/dev.filename()/"holders";if(fs::exists(holders)&&fs::directory_iterator(holders)!=fs::directory_iterator()&&!systemTarget)throw std::runtime_error("target has active RAID/device-mapper holders");
+ std::string controller=dev.string(),chosen,desc;
+ if(tran=="nvme"){
+  controller=nvme_ctrl(dev.string());if(controller.empty())throw std::runtime_error("cannot map NVMe namespace to controller");
+  auto rootPaths=run({"lsblk","-s","-nrpo","PATH",rootdev});if(rootPaths.rc)throw std::runtime_error("cannot inspect running system's NVMe controller ancestry");
+  std::istringstream roots(rootPaths.out);std::string rp;while(roots>>rp)if(nvme_ctrl(rp)==controller&&!systemTarget)throw std::runtime_error("REFUSED: target NVMe controller also hosts the running system/root namespace");
+  auto all=run({"lsblk","-P","-o","PATH,TYPE,TRAN,MOUNTPOINTS"});if(all.rc)throw std::runtime_error("cannot enumerate all NVMe namespaces before sanitize");
+  std::istringstream allRows(all.out);std::string ar;while(std::getline(allRows,ar)){auto p=fld(ar,"PATH");if(nvme_ctrl(p)==controller&&!fld(ar,"MOUNTPOINTS").empty()&&!systemTarget)throw std::runtime_error("REFUSED: another namespace on this NVMe controller is mounted ("+p+")");}
+  auto c=run({"nvme","id-ctrl","-H",controller});std::smatch m;if(c.rc||!std::regex_search(c.out,m,std::regex(R"(sanicap\s*:\s*0x([0-9a-fA-F]+))")))throw std::runtime_error("NVMe SANICAP unavailable; install nvme-cli");
+  unsigned cap=std::stoul(m[1],nullptr,16);bool cr=cap&1,bl=cap&2;if(method=="crypto"&&!cr)throw std::runtime_error("NVMe Crypto Erase unsupported");if(method=="block"&&!bl)throw std::runtime_error("NVMe Block Erase unsupported");
+  chosen=(method=="crypto"||(method=="auto"&&cr))?"crypto":"block";if(chosen=="block"&&!bl)throw std::runtime_error("NVMe has no supported sanitize method");desc="NVMe Sanitize "+chosen;
+ }else if(tran=="sata"||tran=="ata"){
+  auto c=run({"hdparm","-I",dev.string()});auto x=low(c.out);if(c.rc||x.find("sanitize device feature set")==x.npos)throw std::runtime_error("ATA Sanitize Device feature set unavailable; install hdparm");
+  bool cr=x.find("crypto scramble")!=x.npos||x.find("crypto_scramble")!=x.npos,bl=x.find("block erase")!=x.npos||x.find("block_erase")!=x.npos;if(method=="crypto"&&!cr)throw std::runtime_error("ATA Crypto Scramble unsupported");if(method=="block"&&!bl)throw std::runtime_error("ATA Block Erase unsupported");
+  chosen=(method=="crypto"||(method=="auto"&&cr))?"crypto":"block";if(chosen=="block"&&!bl)throw std::runtime_error("ATA has no supported sanitize method");desc="ATA Sanitize "+chosen;
+ }else{
+  // SCSI SANITIZE is the only supported USB/SAS path. Never fall back to host writes.
+  auto inq=run({"sg_inq",dev.string()});if(inq.rc)throw std::runtime_error("SCSI INQUIRY/pass-through unavailable; install sg3-utils or use a direct SCSI device");
+  if(low(inq.out).find("peripheral device type: disk")==std::string::npos)throw std::runtime_error("SCSI target does not identify itself as a direct-access disk; refusing sanitize");
+  bool cr=scsi_sanitize_supported(dev.string(),3),bl=scsi_sanitize_supported(dev.string(),2);
+  if(method=="crypto"&&!cr)throw std::runtime_error("SCSI Crypto Erase SANITIZE service action is not advertised through this device/bridge");
+  if(method=="block"&&!bl)throw std::runtime_error("SCSI Block Erase SANITIZE service action is not advertised through this device/bridge");
+  chosen=(method=="crypto"||(method=="auto"&&cr))?"crypto":"block";
+  if(chosen=="block"&&!bl)throw std::runtime_error("SCSI device does not advertise a supported SANITIZE erase action; USB flash drives commonly lack this capability");
+  desc="SCSI SANITIZE "+chosen+(tran=="usb"?" (USB mass-storage pass-through)":"");
+ }
+ std::cout<<"Target: "<<dev<<" ("<<model<<")\nSerial: "<<serial<<"\nTransport: "<<tran<<"\nMethod: "<<desc<<"\nThis erases the entire device, including all partitions/namespaces.\n";
+ if(!execute){std::cout<<"DRY RUN: no erase command sent. Add --execute and type SANITIZE "<<dev.string()<<" "<<serial<<" to proceed.\n";return 0;}
+ std::cerr<<"First confirmation — type exactly SANITIZE "<<dev.string()<<" "<<serial<<":\n> "<<std::flush;std::string confirm;if(!std::getline(std::cin,confirm)||confirm!="SANITIZE "+dev.string()+" "+serial)throw std::runtime_error("device confirmation mismatch; cancelled");
+ std::cerr<<"Final confirmation — type exactly: I understand this will permanently erase all data on this drive\n> "<<std::flush;std::string phraseConfirm;if(!std::getline(std::cin,phraseConfirm)||phraseConfirm!="I understand this will permanently erase all data on this drive")throw std::runtime_error("confirmation phrase mismatch; sanitize cancelled");
+ R start;
+ if(tran=="nvme"){start=run({"nvme","sanitize",controller,std::string("--sanact=")+(chosen=="crypto"?"4":"2")});if(start.rc)throw std::runtime_error("NVMe sanitize command failed: "+start.out);std::cout<<start.out;wait_nvme(controller);}
+ else if(tran=="sata"||tran=="ata"){start=run({"hdparm","--yes-i-know-what-i-am-doing",chosen=="crypto"?"--sanitize-crypto-scramble":"--sanitize-block-erase",dev.string()});if(start.rc)throw std::runtime_error("ATA sanitize command failed: "+start.out);std::cout<<start.out;wait_ata(dev.string());}
+ else{start=run({"sg_sanitize",chosen=="crypto"?"--crypto":"--block","--quick","--wait","--verbose",dev.string()});if(start.rc)throw std::runtime_error("SCSI SANITIZE command failed or did not complete successfully: "+start.out);std::cout<<start.out<<"SCSI SANITIZE command reports completion.\n";}
+ std::cout<<"SANITIZE SUCCESS: controller reports completion. Drive left unpartitioned/unformatted. This is not an independent forensic certification of every physical cell.\n";return 0;
+}
+}
