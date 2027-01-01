@@ -33,8 +33,11 @@ assert 'wait_nvme(controller,pass)' in s and 'wait_ata(dev.string(),pass)' in s
 assert 'state==1&&sawInProgress' in s and 's.find("sanitize")!=s.npos&&(s.find("progress")!=s.npos||s.find("in process")!=s.npos)' in s
 assert 'if(systemTarget&&multiPass)throw std::runtime_error' in s
 assert 'bool execute=false,safeMode=false,multiPass=false' in p
+assert 'if(systemTarget&&multiPass)throw std::runtime_error("OPERATION FORBIDDEN: --multi-pass is prohibited on the main/system drive' in p
+assert 'for(int pass=1;pass<=(multiPass?2:1);++pass)' in p
+assert 'ioctl(fd,BLKSECDISCARD,range)' in p
+assert 'Operation: SANITIZE' in p
 assert 'a=="--multi-pass"' in p
-assert 'if(multiPass)throw std::runtime_error("OPERATION FORBIDDEN: --multi-pass is not supported for partition sanitization' in p
 assert s.index('if(systemTarget&&multiPass)') < s.index('authorize_system_sanitize(safeMode)')
 assert 'all "<<passes<<" controller-reported pass(es) completed' in s
-print("PASS: sanitize paths are capability-gated; executor loss preserves the exact captured cause, pauses with UNKNOWN completion and cannot trigger PM/reset/retry; post-completion disconnect is gated behind verified success.")
+print("PASS: whole-drive and partition targets share SANITIZE naming; multi-pass repeats the selected backend only after successful completion and remains forbidden on the system drive; executor-loss safeguards remain enforced.")
