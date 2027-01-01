@@ -22,6 +22,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QPixmap>
+#include <QIcon>
 #include <QStringList>
 #include <QDir>
 #include <QDirIterator>
@@ -143,13 +144,19 @@ static QString resolveDistroLogo(const QString &label) {
         QStringLiteral("/usr/local/share/techBoot/logos"),
         QStringLiteral("/var/cache/techBoot/logos"),
         QStringLiteral("/usr/share/pixmaps"),
+        QStringLiteral("/usr/share/icons/hicolor/scalable/apps"),
+        QStringLiteral("/usr/share/icons/hicolor/symbolic/apps"),
+        QStringLiteral("/usr/share/icons/hicolor/512x512/apps"),
         QStringLiteral("/usr/share/icons/hicolor/256x256/apps"),
         QStringLiteral("/usr/share/icons/hicolor/128x128/apps"),
         QStringLiteral("/usr/share/icons/hicolor/64x64/apps"),
         QStringLiteral("/usr/share/icons/hicolor/48x48/apps"),
         QStringLiteral("/usr/share/icons/hicolor/32x32/apps")
     };
-    const QStringList suffixes = {QStringLiteral(".png"), QStringLiteral(".webp"), QStringLiteral(".jpg"), QStringLiteral(".jpeg")};
+    // SVGs are loaded only when the host has a Qt image plugin for SVG.
+    // No logos are redrawn or approximated when an official asset is absent.
+    const QStringList suffixes = {QStringLiteral(".svg"), QStringLiteral(".png"),
+        QStringLiteral(".webp"), QStringLiteral(".jpg"), QStringLiteral(".jpeg")};
     for (const QString &id : ids) {
         for (const QString &stem : logoFileStems(id)) {
             for (const QString &root : roots) {
@@ -430,13 +437,12 @@ static QString cacheExternalDistroLogo(const BootEntry &entry) {
 
 class OsMark final : public QWidget {
 public:
-    explicit OsMark(const BootEntry &entry, QWidget *parent = nullptr) : QWidget(parent), m_name(entry.name) {
+    explicit OsMark(const BootEntry &entry, QWidget *parent = nullptr)
+        : QWidget(parent), m_name(entry.name) {
         setFixedSize(42, 42);
-        const QString logoPath = resolveDistroLogo(m_name);
-        if (!logoPath.isEmpty()) {
-            m_logo.load(logoPath);
-        } else if (!entry.espPartUuid.isEmpty()) {
-            // Defer potentially slow disk discovery until the menu has painted.
+        loadInstalledLogo();
+        if (m_logo.isNull() && !entry.espPartUuid.isEmpty()) {
+            // Defer read-only inspection of the boot target until after first paint.
             QTimer::singleShot(0, this, [this, entry] {
                 const QString discovered = cacheExternalDistroLogo(entry);
                 if (!discovered.isEmpty() && m_logo.load(discovered)) update();
@@ -445,39 +451,52 @@ public:
     }
 protected:
     void paintEvent(QPaintEvent *) override {
-        QPainter p(this); p.setRenderHint(QPainter::Antialiasing);
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
         if (!m_logo.isNull()) {
             const QSize targetSize = size() - QSize(4, 4);
-            const QPixmap fitted = m_logo.scaled(targetSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-            const QRect target(QPoint((width() - fitted.width()) / 2, (height() - fitted.height()) / 2), fitted.size());
+            const QPixmap fitted = m_logo.scaled(targetSize, Qt::KeepAspectRatio,
+                                                  Qt::SmoothTransformation);
+            const QRect target(QPoint((width() - fitted.width()) / 2,
+                                      (height() - fitted.height()) / 2), fitted.size());
             p.drawPixmap(target, fitted);
             return;
         }
-        const QString n = m_name.toLower();
-        if (n.contains("windows")) {
-            p.setPen(Qt::NoPen);
-            p.setBrush(QColor("#00A4EF"));
-            p.drawRect(5, 6, 14, 14); p.drawRect(22, 4, 15, 15);
-            p.drawRect(5, 23, 14, 14); p.drawRect(22, 22, 15, 15);
-        } else if (n.contains("fedora")) {
-            p.setPen(QPen(QColor("#51A2DA"), 3)); p.setBrush(Qt::NoBrush);
-            p.drawEllipse(4, 4, 34, 34);
-            p.setPen(QPen(QColor("#51A2DA"), 5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-            QPainterPath f; f.moveTo(25, 12); f.lineTo(17, 12); f.quadTo(13, 12, 13, 17); f.lineTo(13, 31); f.moveTo(13, 22); f.lineTo(24, 22);
-            p.drawPath(f);
-        } else if (n.contains("tos") || n.contains("tech")) {
-            p.setPen(Qt::NoPen); p.setBrush(QColor("#B99BFF")); p.drawEllipse(4, 4, 34, 34);
-            p.setBrush(QColor("#171522")); p.drawEllipse(15, 0, 29, 29);
-            p.setBrush(QColor("#E9DFFF")); p.drawEllipse(11, 30, 3, 3); p.drawEllipse(29, 8, 2, 2);
-        } else {
-            p.setPen(QPen(QColor("#B8C0CC"), 2)); p.setBrush(QColor("#303744")); p.drawRoundedRect(4, 4, 34, 34, 9, 9);
-            p.setPen(QColor("#E8EDF5")); p.setFont(QFont(QStringLiteral("Inter"), 17, QFont::DemiBold));
-            p.drawText(rect(), Qt::AlignCenter, QStringLiteral("?"));
-        }
+
+        // A neutral placeholder is intentional. Never fabricate a trademark logo.
+        p.setPen(QPen(QColor("#777386"), 1));
+        p.setBrush(QColor("#25232E"));
+        p.drawRoundedRect(QRectF(3, 3, 36, 36), 9, 9);
+        p.setPen(QColor("#C4BECE"));
+        p.setFont(QFont(QStringLiteral("Inter"), 9, QFont::DemiBold));
+        p.drawText(rect(), Qt::AlignCenter, QStringLiteral("OS"));
     }
 private:
     QString m_name;
     QPixmap m_logo;
+
+    void loadInstalledLogo() {
+        const QStringList ids = distroLogoIds(m_name);
+        for (const QString &id : ids) {
+            // Prefer a logo explicitly installed by the OS, then the active icon theme.
+            const QString path = resolveDistroLogo(id);
+            if (!path.isEmpty()) {
+                QImageReader reader(path);
+                const QSize dimensions = reader.size();
+                if (dimensions.isValid() && dimensions.width() <= 8192 &&
+                    dimensions.height() <= 8192) {
+                    reader.setScaledSize(QSize(128, 128));
+                    m_logo = QPixmap::fromImageReader(&reader);
+                    if (!m_logo.isNull()) return;
+                }
+            }
+            const QIcon themed = QIcon::fromTheme(id);
+            if (!themed.isNull()) {
+                m_logo = themed.pixmap(128, 128);
+                if (!m_logo.isNull()) return;
+            }
+        }
+    }
 };
 
 class EntryWidget final : public QFrame {
