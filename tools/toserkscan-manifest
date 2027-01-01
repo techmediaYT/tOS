@@ -181,7 +181,7 @@ for inv in "${inventory_roots[@]}"; do
     echo "Special filesystem object found inside inventory root: $inv" >&2; exit 2
   fi
   while IFS= read -r -d '' file; do
-    rel="\${file#"$root"/}"
+    rel="${file#"$root"/}"
     [[ "$rel" != *$'\n'* && "$rel" != *$'\r'* ]] || {
       echo "Unsupported newline in protected file path" >&2; exit 2;
     }
@@ -204,10 +204,10 @@ done
 
 array_to_json() {
   local -n values="$1"
-  if (("\${#values[@]}" == 0)); then
+  if (("${#values[@]}" == 0)); then
     printf '[]'
   else
-    printf '%s\n' "\${values[@]}" | jq -Rsc 'split("\n")[:-1]'
+    printf '%s\n' "${values[@]}" | jq -Rsc 'split("\n")[:-1]'
   fi
 }
 roots_json="$(array_to_json inventory_roots)"
