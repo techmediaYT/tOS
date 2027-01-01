@@ -157,7 +157,7 @@ bool set_usb_port_power(const UsbPortInfo& info, bool enabled, std::string& erro
             error = "USB hub did not confirm requested port-power state";
             ok = false;
         }
-        if (ok && state.overcurrent) {
+        if (ok && enabled && state.overcurrent) {
             error = "hub reports overcurrent after port-power operation";
             ok = false;
         }
