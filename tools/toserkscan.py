@@ -222,7 +222,7 @@ def assess(root_value: str | Path, public_key_value: str | Path) -> Assessment |
                 required_critical_paths.add(rel.as_posix())
         for raw in raw_mutable:
             rel = _safe_manifest_path(raw) if isinstance(raw, str) else None
-            if rel is None or not any(
+            if rel is None or rel.as_posix() in required_critical_paths or not any(
                 rel == inventory_root or inventory_root in rel.parents
                 for inventory_root in inventory_roots
             ):
@@ -311,6 +311,7 @@ def assess(root_value: str | Path, public_key_value: str | Path) -> Assessment |
             degraded_failures += 1
 
     if manifest_format == 2 and inventory_roots:
+        inventory_failure_count = critical_failures
         missing_critical = required_critical_paths - seen
         for missing in sorted(missing_critical):
             result.checks.append(Check(missing, "critical",
@@ -362,8 +363,13 @@ def assess(root_value: str | Path, public_key_value: str | Path) -> Assessment |
                         result.checks.append(Check(rel_name, "critical",
                                                    "unexpected unlisted file in protected inventory"))
                         critical_failures += 1
-        result.checks.append(Check("closed_world_inventory", "ok",
-                                   "protected inventory roots contain no unlisted files"))
+        inventory_ok = critical_failures == inventory_failure_count
+        result.checks.append(Check(
+            "closed_world_inventory",
+            "ok" if inventory_ok else "critical",
+            "protected inventory roots contain no unlisted files" if inventory_ok
+            else "protected inventory contains missing, unexpected, unsafe, or unreadable entries"
+        ))
     else:
         result.checks.append(Check("closed_world_inventory", "degraded",
                                    "format 1 manifest cannot detect unexpected files"))
