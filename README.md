@@ -6,6 +6,7 @@ This repository contains the tOS project entry point and recovery tooling.
 
 - [native C++ tOSERK scanner](tools/toserkscan/) — read-only block-device discovery of supported GNU/Linux filesystems (`--scan-disks`), distro and tDE detection, and signed tOS integrity assessment. Temporary mounts use filesystem-specific read-only/no-replay options and are unmounted after inspection. It does not repair or reinstall anything.
 - [Recovery implementation status](docs/RECOVERY_IMPLEMENTATION_STATUS.md) — audited implemented, missing, and unverified recovery components.
+- [techBoot design baseline](docs/TECHBOOT_DESIGN.md) — UEFI-first boot menu concept, startup checks, Plymouth handoff, and techInstaller integration requirements.
 - [tOSERK manifest format 2](docs/TOserk_MANIFEST_V2.md) — closed-world signed inventory rules and transition behavior.
 - [Signed manifest generator](tools/toserkscan-manifest) — Bash release tool that creates and signs format-2 inventories without copying the private key.
 - [techBrute native C++ utility](tools/techbrute/) — block-device inventory, SMART diagnostics, resumable raw imaging, partition/filesystem inspection, structure-aware filesystem recovery, signature-based carving, and an initial Qt 6 graphical workspace. No Python runtime is used by techBrute.
