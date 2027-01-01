@@ -146,7 +146,7 @@ QString optionsFor(const QString &fs) {
 int openRegularAtRootNoFollow(const QString &root, const QString &relative,
                              QString *error) {
     if (root.isEmpty() || relative.isEmpty() || relative.startsWith('/') ||
-        relative.contains('\\\\') || relative.contains("//")) {
+        relative.contains('\\') || relative.contains("//")) {
         if (error) *error = "empty or unsafe root-relative path";
         return -1;
     }
@@ -254,7 +254,7 @@ bool walkInventoryDirectory(int directoryFd, const QString &prefix,
 bool verifyInventoryRootNoFollow(const QString &root, const QString &relative,
                                  const QSet<QString> &allowed) {
     if (root.isEmpty() || relative.isEmpty() || relative.startsWith('/') ||
-        relative.contains('\\\\') || relative.contains("//")) return false;
+        relative.contains('\\') || relative.contains("//")) return false;
     const QStringList parts = relative.split('/');
     if (parts.isEmpty()) return false;
     int directory = ::open(QFile::encodeName(root).constData(),
