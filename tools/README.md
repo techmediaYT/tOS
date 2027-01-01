@@ -34,31 +34,53 @@ sudo techBrute recover /dev/sda
 sudo techBrute -g
 ```
 
-## techBoot graphical UEFI menu prototype
+## techBoot: native UEFI boot manager and Linux windowed test frontend
 
-A first native C++17/Qt 6 Widgets techBoot application is available in `tools/techboot/`. It reads existing UEFI boot entries through `efibootmgr -v`, displays detected entries with OS marks, and shows the entry number and available EFI device-path detail. For distro artwork, techBoot first checks the shared `/usr/share/techBoot/logos/` directory (also `/usr/local/share/techBoot/logos/`) for `<distro-id>` names and common `-logo`, `-logo-icon`, and `-icon` filename variants, then common pixmaps and hicolor icon directories. Supported label-to-ID mappings include Debian, Ubuntu, Fedora, Arch, openSUSE, Linux Mint, Manjaro, Kali, Pop!_OS, elementary, Zorin, NixOS, Gentoo, Alpine, Rocky, AlmaLinux, Oracle Linux, Garuda, MX Linux, Void, Solus, Deepin, Bazzite, Nobara, Mageia and Clear Linux. Other entries can use a filename based on the normalized UEFI label (for example, `Garuda Linux` becomes `garuda-linux.png`). PNG, WebP and JPEG logos are supported. If a logo is not installed on the running system, techBoot can resolve the GPT partition GUID from the UEFI entry, mount that entry's EFI System Partition read-only, inspect matching systemd-boot or GRUB configuration for a unique `root=UUID=`, `root=PARTUUID=` or `root=/dev/...` target, then mount that root filesystem read-only and read its `/etc/os-release` and logo assets. Successfully decoded artwork is re-encoded as PNG and cached under `/var/cache/techBoot/logos/` (including a normalized UEFI-label alias). Mounts use `ro,nosuid,nodev,noexec`; ext filesystems additionally use `noload`, Btrfs uses `nologreplay`, and XFS uses `norecovery` to avoid journal/log replay. techBoot refuses already-mounted root devices and unknown filesystem types, and unmounts each temporary mount after inspection. Symlinked `/etc/os-release` or logo paths escaping the mounted root, oversized files/images, ambiguous GRUB roots, and unsupported or encrypted layouts are rejected. This is best-effort discovery, not a general bootloader parser: entries without a safely identifiable root keep their built-in or neutral fallback. No other OS files are modified. The discovery path uses the host's existing `blkid`, `findmnt`, `mount`, and `umount` utilities and does not add a build dependency. Selecting an entry and pressing **Boot selected** (or double-clicking it) asks for confirmation, sets the one-time UEFI `BootNext` value, and requests a reboot. It does not delete or reorder firmware entries. The **Startup check** action is read-only; **Advanced startup** lists registered recovery-like UEFI entries and provides Startup check and UEFI firmware settings; recovery boot is enabled only when a matching entry is present. **Power** offers only Restart, Shut down, and Cancel. UEFI firmware settings and recovery are intentionally not power actions.
+techBoot now has two separately built frontends in `tools/techboot/`:
 
-This is a running-system boot selector prototype, not yet a pre-OS EFI boot manager. It requires a UEFI-booted Linux session, Qt 6 Widgets, `efibootmgr`, and permission to change `BootNext` / request system power actions. Build and install:
+- **Native pre-OS application:** `uefi/techboot_uefi.c` builds as `techBoot.efi`, a GNU-EFI x86_64 UEFI application. It reads the firmware `BootOrder` and active `Boot####` load options directly through UEFI Runtime Services, displays their descriptions in a keyboard-driven firmware-console menu, and starts the selected image through UEFI `LoadImage()` / `StartImage()`. It does not depend on Linux, Qt, efibootmgr, or a mounted root filesystem. It does not change `BootOrder` or write `BootNext`.
+- **Linux windowed test frontend:** `techboot.cpp` remains a Qt 6 Widgets application. It is for testing the menu, entry presentation, logo discovery and Linux-side diagnostics while an OS is running. It retains its existing read-only discovery and explicit BootNext/reboot confirmation behavior. It is not the pre-OS executable.
+
+The EFI application currently uses the UEFI text console for a dependable baseline. It enumerates active boot options and hands control to the selected firmware load option. The richer Qt visual design, automatic external-root logo discovery, graphical GOP rendering, mouse/touch interaction, timeout/default-entry policy, Secure Boot signing, and non-x86_64 EFI targets are not yet implemented in the EFI frontend. The EFI build is therefore a functional native UEFI boot-menu foundation, not feature parity with the Linux frontend. Firmware and hardware testing is still required; CI compilation alone does not establish that every firmware implementation will successfully launch every boot option.
+
+### Linux windowed build
+
+Debian/Ubuntu:
 
 ```sh
 sudo apt install build-essential cmake g++ qt6-base-dev efibootmgr
 cmake -S tools/techboot -B build/techboot -DCMAKE_BUILD_TYPE=Release
 cmake --build build/techboot --parallel
 sudo cmake --install build/techboot
-sudo techboot
+techboot
 ```
 
-Fedora (including Fedora Xfce):
+Fedora:
 
 ```sh
 sudo dnf install -y git cmake gcc-c++ qt6-qtbase-devel efibootmgr
 cmake -S tools/techboot -B build/techboot -DCMAKE_BUILD_TYPE=Release
 cmake --build build/techboot --parallel
 sudo cmake --install build/techboot
-sudo techboot
+techboot
 ```
 
-For a safe first test, launch the app and use **Startup check** and **Advanced startup** without selecting a boot target. Boot selection writes a one-time `BootNext` variable and restarts the machine; test it only when the chosen UEFI entry is known to be valid. Restart and Shut down are real system power actions. A VM is preferable for initial UI and command-path testing.
+Run the windowed frontend as a normal user for UI and read-only discovery tests. Actions that write firmware variables or request power transitions may require elevated privileges and are clearly confirmed in the UI. For a safe first test, use **Startup check** and **Advanced startup** without selecting a boot target. A VM is preferable for initial UI and command-path testing.
+
+### Native UEFI build
+
+The optional EFI target requires GNU-EFI and binutils. It is deliberately separate from the default Qt build; ordinary Linux builds do not gain a GNU-EFI dependency.
+
+Debian/Ubuntu:
+
+```sh
+sudo apt install build-essential cmake gcc gnu-efi binutils
+cmake -S tools/techboot -B build/techboot-uefi -DTECHBOOT_BUILD_UEFI=ON
+cmake --build build/techboot-uefi --target techboot_uefi --parallel
+file build/techboot-uefi/techBoot.efi
+```
+
+The install rule places the image at `share/techBoot/EFI/BOOT/BOOTX64.EFI` under the selected install prefix. For removable-media testing, copy it to the EFI System Partition's `/EFI/BOOT/BOOTX64.EFI` path on a FAT-formatted test USB. Do not overwrite an existing bootloader: use a spare USB or a dedicated test directory/firmware entry. Keep Secure Boot disabled for this unsigned development build, or sign it with a key trusted by the test machine before enabling Secure Boot. Prefer OVMF/QEMU first, with a disposable virtual disk and snapshot, before testing physical hardware.
 
 ## Sanitize whole drives or individual partitions
 
