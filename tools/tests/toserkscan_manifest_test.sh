@@ -65,6 +65,15 @@ ln -s integrity.manifest.sig.real "$root/usr/lib/tos/integrity.manifest.sig"
 rm "$root/usr/lib/tos/integrity.manifest.sig"
 mv "$root/usr/lib/tos/integrity.manifest.sig.real" "$root/usr/lib/tos/integrity.manifest.sig"
 
+# An unlisted symlinked directory inside a protected inventory root is critical.
+mkdir -p "$tmp/outside-inventory"
+printf 'outside\\n' > "$tmp/outside-inventory/unlisted"
+ln -s "$tmp/outside-inventory" "$root/usr/bin/unexpected-directory"
+"$scanner" --identify-root "$root" --public-key "$keys/release-public.pem" --json \
+  | jq -e '.integrity_status == "critical" and
+           any(.integrity_checks[]; .name == "closed_world_inventory" and .status == "critical")' >/dev/null
+rm "$root/usr/bin/unexpected-directory"
+
 # An unexpected symlink must prevent manifest creation.
 ln -s /etc/passwd "$root/usr/bin/unexpected-link"
 if bash "$repo_root/tools/toserkscan-manifest" \
