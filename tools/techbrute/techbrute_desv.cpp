@@ -174,10 +174,11 @@ int techbrute_desv_assess(int argc,char** argv) {
             if(gap.first%logicalSectors!=0ULL || gap.end%logicalSectors!=0ULL)
                 throw std::runtime_error("unallocated range is not aligned to the device logical sector size; refusing assessment");
             largest=std::max(largest,bytes);
-            std::cout<<"range_"<<index++<<"_start_lba_512="<<gap.first
-                     <<"\nrange_"<<index-1<<"_end_lba_512_exclusive="<<gap.end
-                     <<"\nrange_"<<index-1<<"_capacity_bytes="<<bytes
-                     <<"\nrange_"<<index-1<<"_space_class=UNALLOCATED_PARTITION_MAP_SPACE\n";
+            const int rangeIndex=index++;
+            std::cout<<"range_"<<rangeIndex<<"_start_lba_512="<<gap.first
+                     <<"\nrange_"<<rangeIndex<<"_end_lba_512_exclusive="<<gap.end
+                     <<"\nrange_"<<rangeIndex<<"_capacity_bytes="<<bytes
+                     <<"\nrange_"<<rangeIndex<<"_space_class=UNALLOCATED_PARTITION_MAP_SPACE\n";
             if(sectors>=requiredSectors) ++fitting;
         }
         std::cout<<"unallocated_range_count="<<gaps.size()<<"\nlargest_unallocated_range_bytes="<<largest
