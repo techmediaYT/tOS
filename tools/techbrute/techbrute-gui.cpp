@@ -1,5 +1,6 @@
 #include <QApplication>
 #include <QComboBox>
+#include <QCheckBox>
 #include <QDateTime>
 #include <QFileDialog>
 #include <QFrame>
@@ -201,6 +202,13 @@ public:
         warning->setWordWrap(true);
         warning->setObjectName("muted");
         actionLayout->addWidget(warning);
+        auto *autoDisconnect = new QCheckBox("Allow automatic USB port power-off after verified sanitize completion");
+        autoDisconnect->setChecked(false);
+        autoDisconnect->setToolTip("Unchecked by default. Only techPortBroker may request power-off, and only after the controller reports sanitize complete.");
+        actionLayout->addWidget(autoDisconnect);
+        auto *sanitize = new QPushButton("Sanitize selected drive…");
+        connect(sanitize, &QPushButton::clicked, this, [this, autoDisconnect] { startSanitize(autoDisconnect->isChecked()); });
+        actionLayout->addWidget(sanitize);
         auto *recover = new QPushButton("Create image & recover");
         recover->setObjectName("primary");
         connect(recover, &QPushButton::clicked, this, &TechBruteWindow::startRecovery);
@@ -268,6 +276,8 @@ private:
     QProcess *active_{};
     QString activeMode_;
     bool retryPrompted_ = false;
+    bool sanitizeIdentityPrompted_ = false;
+    bool sanitizePhrasePrompted_ = false;
     QString lastImagePath_;
 
     void addNav(QVBoxLayout *layout, const QString &name, bool selected=false) {
@@ -318,12 +328,30 @@ private:
         active_ = new QProcess(this);
         activeMode_ = mode;
         retryPrompted_ = false;
+        sanitizeIdentityPrompted_ = false;
+        sanitizePhrasePrompted_ = false;
         active_->setProgram(exe);
         active_->setArguments(args);
         active_->setProcessChannelMode(QProcess::MergedChannels);
         connect(active_, &QProcess::readyRead, this, [this] {
             const QString out = QString::fromLocal8Bit(active_->readAll());
             append(out);
+            if (activeMode_ == "sanitize" && !sanitizeIdentityPrompted_ && out.contains("First confirmation")) {
+                sanitizeIdentityPrompted_ = true;
+                QRegularExpression re("type exactly (SANITIZE [^\\r\\n]+)");
+                auto match = re.match(out);
+                const QString required = match.hasMatch() ? match.captured(1) : QString();
+                bool ok = false;
+                const QString answer = QInputDialog::getText(this, "Confirm target identity", "Type exactly: " + required, QLineEdit::Normal, {}, &ok);
+                if (active_) active_->write((ok ? answer : QString()).toUtf8() + "\n");
+            }
+            if (activeMode_ == "sanitize" && !sanitizePhrasePrompted_ && out.contains("Final confirmation")) {
+                sanitizePhrasePrompted_ = true;
+                const QString required = "I understand this will permanently erase all data on this drive";
+                bool ok = false;
+                const QString answer = QInputDialog::getText(this, "Final sanitize confirmation", "Type exactly: " + required, QLineEdit::Normal, {}, &ok);
+                if (active_) active_->write((ok ? answer : QString()).toUtf8() + "\n");
+            }
             if (out.contains("ELECTRICAL FAULT") || out.contains("USB POWER INTEGRITY FAULT") ||
                 out.contains("POWER TELEMETRY UNAVAILABLE")) {
                 status_->setText("●  Electrical safety fault — techPowerDetector");
@@ -443,6 +471,20 @@ private slots:
         log_->clear();
         append("Running detailed read-only device diagnostics for " + dev + "…\n");
         runCommand({"report",dev}, "diagnostics");
+    }
+    void startSanitize(bool allowAutoDisconnect) {
+        const QString dev = selectedDevice();
+        if (dev.isEmpty()) { QMessageBox::warning(this,"Select a device","Select a physical disk first."); return; }
+        const auto answer = QMessageBox::warning(this,"Irreversible drive sanitization",
+            QString("This permanently erases the entire selected drive: %1\\n\\nThe CLI will show the controller-supported method and require two exact typed confirmations.\\n\\nContinue?").arg(dev),
+            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+        if (answer != QMessageBox::Yes) return;
+        QStringList args{"sanitize",dev,"--method","auto","--execute"};
+        if (allowAutoDisconnect) args << "--auto-disconnect";
+        append(allowAutoDisconnect
+            ? "Automatic USB power-off explicitly enabled for this sanitize operation.\\n"
+            : "Automatic disconnection disabled for this sanitize operation.\\n");
+        runCommand(args,"sanitize");
     }
     void startRecovery() {
         const QString dev = selectedDevice();
