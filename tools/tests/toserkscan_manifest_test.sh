@@ -103,6 +103,15 @@ expect_critical '.integrity_status == "critical" and
 cp "$tmp/manifest-v2.json" "$root/usr/lib/tos/integrity.manifest.json"
 cp "$tmp/manifest-v2.sig" "$root/usr/lib/tos/integrity.manifest.sig"
 
+# A signed manifest containing an empty relative path must be rejected cleanly.
+jq '.files += [{"path":"","sha256":"'$(printf '0%.0s' {1..64})'","critical":true}]' \
+  "$root/usr/lib/tos/integrity.manifest.json" > "$tmp/empty-path.json"
+cp "$tmp/empty-path.json" "$root/usr/lib/tos/integrity.manifest.json"
+openssl dgst -sha256 -sign "$keys/release-private.pem" \
+  -out "$root/usr/lib/tos/integrity.manifest.sig" "$root/usr/lib/tos/integrity.manifest.json"
+expect_critical '.integrity_status == "critical" and
+                  any(.integrity_checks[]; .name == "manifest_entry" and .status == "critical")'
+
 # An unexpected symlink must prevent manifest creation.
 ln -s /etc/passwd "$root/usr/bin/unexpected-link"
 if bash "$repo_root/tools/toserkscan-manifest" \
