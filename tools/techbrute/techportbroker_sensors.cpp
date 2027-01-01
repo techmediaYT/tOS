@@ -31,6 +31,7 @@ bool read_number(const std::string& path,const std::string& sysfs_root,
     if(!(in>>value)){error="configured sensor value is unreadable or non-numeric";return false;}
     std::string extra;
     if(in>>extra){error="configured sensor value contains trailing data";return false;}
+    if(value<0){error="configured sensor value is negative";return false;}
     return true;
 }
 }
