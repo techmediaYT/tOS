@@ -37,6 +37,6 @@ When running from external ERK, continue using the external ERK directly. Do not
 
 ## techDESV emergency space assessment
 
-techDESV (Device Emergency Space Verification) is embedded in the techBrute executable and is invoked only when explicitly requested or by a future system-drive emergency workflow. It rapidly reads the `lsblk` whole-disk partition map, calculates unallocated LBA gaps, and compares each gap with the complete-tRE `/ptemp` capacity target. It is read-only and does not wait for space, pause/reset sanitization, repartition, or copy a partial recovery tree.
+techDESV (Device Emergency Space Verification) is embedded in the techBrute executable and activates automatically when techBrute detects that its own executable resides on the system drive selected for sanitization. The `desv-assess` subcommand is diagnostic/test access only. It rapidly reads the `lsblk` whole-disk partition map, calculates unallocated LBA gaps, and compares each gap with the complete-tRE `/ptemp` capacity target. It is read-only and does not wait for space, pause/reset sanitization, repartition, or copy a partial recovery tree.
 
 An `UNALLOCATED_PARTITION_MAP_SPACE` result describes partition-table allocation only. It is not proof of controller sanitize completion. Until a supported controller interface provides a documented, independently verifiable completed-LBA map and no-revisit guarantee, techDESV returns `write_authorized=NO`; Brute must not write into the candidate range. The full copy and recovery-root handoff are still separate, unimplemented stages.
