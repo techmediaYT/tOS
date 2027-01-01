@@ -44,8 +44,8 @@ static QVector<BootEntry> discoverEntries(QString *diagnostic) {
         *diagnostic = QStringLiteral("Could not read UEFI entries. Run techBoot on a UEFI-booted system with efibootmgr installed and suitable permissions.");
         return entries;
     }
-    const QRegularExpression re(QStringLiteral(R"(^Boot([0-9A-Fa-f]{4})(\*)?\\s+(.+?)\\s+HD\\()" ));
-    const QRegularExpression generic(QStringLiteral(R"(^Boot([0-9A-Fa-f]{4})(\*)?\\s+(.+)$)"));
+    const QRegularExpression re(QStringLiteral(R"(^Boot([0-9A-Fa-f]{4})(\*)?\s+(.+?)\s+HD\()" ));
+    const QRegularExpression generic(QStringLiteral(R"(^Boot([0-9A-Fa-f]{4})(\*)?\s+(.+)$)"));
     const QStringList lines = output.split('\n');
     for (const QString &line : lines) {
         auto m = re.match(line);
@@ -181,7 +181,7 @@ private:
     void refreshEntries() {
         QString d; m_entries = discoverEntries(&d); m_list->clear();
         for (const auto &e : m_entries) {
-            auto *item = new QListWidgetItem(m_list); item->setSizeHint(QSize(0, 68));
+            auto *item = new QListWidgetItem(); item->setSizeHint(QSize(0, 68));
             m_list->addItem(item); m_list->setItemWidget(item, new EntryWidget(e, m_list));
         }
         m_status->setText(d + QStringLiteral("  ·  Double-tap an entry to boot it."));
@@ -195,11 +195,13 @@ private:
         if (answer != QMessageBox::Yes) return;
         QProcess p;
         p.start(QStringLiteral("efibootmgr"), {QStringLiteral("-n"), e.number});
-        if (!p.waitForStarted(3000) || !p.waitForFinished(5000) || p.exitCode() != 0) {
-            QMessageBox::critical(this, QStringLiteral("Boot selection failed"), QStringLiteral("Could not set UEFI BootNext. No reboot was requested.\n") + QString::fromLocal8Bit(p.readAllStandardError())); return;
+        if (!p.waitForStarted(3000) || !p.waitForFinished(5000) || p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0) {
+            QMessageBox::critical(this, QStringLiteral("Boot selection failed"), QStringLiteral("Could not set UEFI BootNext. No reboot was requested.\\n") + QString::fromLocal8Bit(p.readAllStandardError())); return;
         }
-        const int reboot = QMessageBox::question(this, QStringLiteral("Boot entry selected"), QStringLiteral("UEFI BootNext is set. Restart now?"), QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
-        if (reboot == QMessageBox::Yes) QProcess::startDetached(QStringLiteral("systemctl"), {QStringLiteral("reboot")});
+        if (!QProcess::startDetached(QStringLiteral("systemctl"), {QStringLiteral("reboot")})) {
+            QProcess::startDetached(QStringLiteral("efibootmgr"), {QStringLiteral("-N")});
+            QMessageBox::critical(this, QStringLiteral("Restart failed"), QStringLiteral("The restart request failed. techBoot attempted to clear the one-time BootNext selection."));
+        }
     }
     void startupCheck() {
         QString d; const auto entries = discoverEntries(&d);
