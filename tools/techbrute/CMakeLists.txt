@@ -6,6 +6,12 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_executable(techbrute techbrute.cpp techbrute_sanitize.cpp techbrute_partition_sanitize.cpp techbrute_desv.cpp)
+
+# Separately installed, fail-closed recovery-tree staging helper. It is not a
+# same-disk /ptemp authorization mechanism and does not perform live handoff.
+add_executable(techbrute-ptemp-copy techbrute-ptemp-copy.cpp)
+target_compile_options(techbrute-ptemp-copy PRIVATE -Wall -Wextra -Wpedantic)
+install(TARGETS techbrute-ptemp-copy RUNTIME DESTINATION bin)
 target_link_libraries(techbrute PRIVATE pam)
 target_compile_options(techbrute PRIVATE -Wall -Wextra -Wpedantic)
 install(TARGETS techbrute RUNTIME DESTINATION bin)

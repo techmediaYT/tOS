@@ -4,7 +4,7 @@
 
 techDESV's automatic emergency assessment is read-only. It validates partition bounds and logical-sector alignment using overflow-safe arithmetic. An unallocated partition-map range is not proof that a controller has sanitized those LBAs; techDESV never authorizes writes on that basis.
 
-The native executable is in [techbrute/](techbrute/). It is built with CMake and does not require Python.
+The native executables are in [techbrute/](techbrute/). They are built with CMake and do not require Python. `techbrute-ptemp-copy` is a separately installed staging helper; it only copies a recovery filesystem tree when source and destination resolve to disjoint physical disks. It never authorizes same-disk `/ptemp` writes and does not perform a boot/runtime handoff.
 
 ### Build dependencies
 
@@ -20,6 +20,7 @@ sudo apt install qt6-base-dev qt6-wayland-dev qt6-wayland-private-dev qt6-base-p
 sudo apt install qt6-wayland-dev qt6-base-private-dev
 cmake -S tools/techbrute -B build/techbrute -DCMAKE_BUILD_TYPE=Release
 cmake --build build/techbrute --parallel
+sudo techbrute-ptemp-copy --help
 ```
 
 ### Straightforward workflow

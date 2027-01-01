@@ -33,16 +33,18 @@ jobs:
       - name: Build techBrute, techPowerDetector and techPortBroker
         run: |
           cmake --build build/techbrute --parallel 2
-          cmake --build build/techbrute --target techpowerdetector techportbroker --parallel 2
+          cmake --build build/techbrute --target techpowerdetector techportbroker techbrute-ptemp-copy --parallel 2
           test -x build/techbrute/techbrute
           test -x build/techbrute/techpowerdetector
           test -x build/techbrute/techportbroker
+          test -x build/techbrute/techbrute-ptemp-copy
 
       - name: Test /ptemp planner and techDESV (no disk writes)
         run: |
           test -x build/techbrute/techbrute
           sh tools/techbrute/tests/ptemp-planner-test.sh build/techbrute/techbrute
           sh tools/techbrute/tests/techdesv-test.sh build/techbrute/techbrute
+          sh tools/techbrute/tests/ptemp-copy-test.sh build/techbrute/techbrute-ptemp-copy
 
       - name: Smoke-test detector fail-closed configuration
         run: |
