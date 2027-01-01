@@ -476,14 +476,14 @@ private slots:
         const QString dev = selectedDevice();
         if (dev.isEmpty()) { QMessageBox::warning(this,"Select a device","Select a physical disk first."); return; }
         const auto answer = QMessageBox::warning(this,"Irreversible drive sanitization",
-            QString("This permanently erases the entire selected drive: %1\\n\\nThe CLI will show the controller-supported method and require two exact typed confirmations.\\n\\nContinue?").arg(dev),
+            QString("This permanently erases the entire selected drive: %1\n\nThe CLI will show the controller-supported method and require two exact typed confirmations.\n\nContinue?").arg(dev),
             QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
         if (answer != QMessageBox::Yes) return;
         QStringList args{"sanitize",dev,"--method","auto","--execute"};
         if (allowAutoDisconnect) args << "--auto-disconnect";
         append(allowAutoDisconnect
-            ? "Automatic USB power-off explicitly enabled for this sanitize operation.\\n"
-            : "Automatic disconnection disabled for this sanitize operation.\\n");
+            ? "Automatic USB power-off explicitly enabled for this sanitize operation.\n"
+            : "Automatic disconnection disabled for this sanitize operation.\n");
         runCommand(args,"sanitize");
     }
     void startRecovery() {
