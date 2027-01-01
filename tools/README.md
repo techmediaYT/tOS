@@ -31,20 +31,31 @@ sudo techBrute scan
 sudo techBrute scan /dev/sda
 sudo techBrute recover
 sudo techBrute recover /dev/sda
-## Sanitize whole drives or individual partitions\n\n`sanitize /dev/sdX` uses controller-native NVMe/ATA/SCSI sanitize and erases the entire drive. `sanitize /dev/sdX1 --method secure-discard` targets only that partition with Linux `BLKSECDISCARD`; it refuses devices that reject secure discard and never falls back to ordinary discard or host overwrites. Partition-table metadata and neighboring partitions are outside the requested range. Secure discard semantics depend on device firmware and are not forensic proof of every flash cell.\n\nSystem-drive or system-partition targets trigger a prominent warning. Bypassing that warning requires the exact phrase `I understand this will permanently erase the system drive` and PAM authentication for the invoking account (plus root when separate). This does not make an active root filesystem safe to erase; it authorizes the attempt and the OS may crash or the kernel/device may reject it. Both operation types also require typed target identity and final confirmation.\n\n```sh\n# Partition-only preview\nsudo techBrute sanitize /dev/sdX1 --method secure-discard --dry-run\n# Destructive partition-only sanitize\nsudo techBrute sanitize /dev/sdX1 --method secure-discard --execute\n```\n\n# Preview the drive sanitize method without erasing anything
-sudo techBrute sanitize /dev/sdX --method auto --dry-run
-# Destructive: prompts for the exact displayed serial before erasing
-sudo techBrute sanitize /dev/sdX --method auto --execute
-# Two complete controller-native sanitize passes (never permitted on the system drive; unsupported for partition secure-discard)
-sudo techBrute sanitize /dev/sdX --method auto --multi-pass --execute
-
-`--multi-pass` waits for the first controller-native sanitize to report verified completion before requesting a second full pass. It is unconditionally rejected for the main/system drive, with no override, and is not supported for partition-only `secure-discard`.
-# Explicit opt-in to broker-mediated USB power-off after verified completion
-sudo techBrute sanitize /dev/sdX --method auto --execute --auto-disconnect
-# Optional extreme-risk override (phrase + invoking-user PAM password + root PAM password if separate)
-sudo techBrute recover /dev/sda /recovery --assume-risk
 sudo techBrute -g
 ```
+
+## Sanitize whole drives or individual partitions
+
+`sanitize /dev/sdX` uses controller-native NVMe/ATA/SCSI sanitize and erases the entire drive. `sanitize /dev/sdX1 --method secure-discard` targets only that partition with Linux `BLKSECDISCARD`; it refuses devices that reject secure discard and never falls back to ordinary discard or host overwrites. Partition-table metadata and neighboring partitions are outside the requested range. Secure-discard semantics depend on device firmware and are not forensic proof of every flash cell.
+
+System-drive or system-partition targets trigger a prominent warning. The system-drive path remains protected by an unconditional multi-pass prohibition; no override can enable multi-pass on the main/system drive. Any separately documented authorization flow does not make an active root filesystem safe to erase. Both operation types require typed target identity and final confirmation.
+
+```sh
+# Partition-only preview
+sudo techBrute sanitize /dev/sdX1 --method secure-discard --dry-run
+# Destructive partition-only sanitize
+sudo techBrute sanitize /dev/sdX1 --method secure-discard --execute
+# Preview whole-drive controller-native sanitize
+sudo techBrute sanitize /dev/sdX --method auto --dry-run
+# Destructive whole-drive sanitize
+sudo techBrute sanitize /dev/sdX --method auto --execute
+# Two full controller-native passes; forbidden on the system drive
+sudo techBrute sanitize /dev/sdX --method auto --multi-pass --execute
+# Optional broker-mediated USB power-off after verified completion
+sudo techBrute sanitize /dev/sdX --method auto --execute --auto-disconnect
+```
+
+`--multi-pass` waits for the first controller-native sanitize to report verified completion before requesting a second full pass. It is unconditionally rejected for the main/system drive, with no override, and is unsupported for partition-only `secure-discard`.
 
 With no arguments, techBrute enumerates physical disks, presents detected model/capacity/transport information, lets the user choose a source, and offers a scan or recovery workflow. `recover` prepares the dated session and selects its Images output automatically. `scan` writes diagnostics to the terminal. `-g` launches the native Qt 6 graphical workspace when `techbrute-gui` is installed. The GUI reads inventory and runs diagnostics/recovery through the same `techbrute` executable, preserving the CLI engine's source/destination validation and confirmation flow. Build `techbrute-gui` with Qt 6 Widgets development files (`qt6-base-dev`). For compositor-owned techBlur on Wayland, also install `qt6-wayland-dev` and `qt6-base-private-dev`; the GUI then requests the techBlur protocol over its actual Wayland surface. The whole window uses 70% opacity and rounded corners. If techBlur is unavailable from the compositor, the client leaves blur unapplied rather than faking it. The GUI currently provides the overview, device inventory, diagnostic output, destination selection, and initial disk-imaging workflow. It is not yet a full recovery browser and does not yet implement full live USB event monitoring in the GUI or the independent tRE recovery compositor.
 
