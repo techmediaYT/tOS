@@ -16,6 +16,10 @@ The manifest itself and detached signature must be stored outside the protected 
   "mutable_paths": [
     "usr/lib/tos/core/runtime-state.json"
   ],
+  "critical_paths": [
+    "usr/bin/techconfig",
+    "usr/lib/tos/core/boot-policy.conf"
+  ],
   "files": [
     {
       "path": "usr/bin/techconfig",
@@ -39,7 +43,8 @@ The example hashes are placeholders and must be replaced with actual SHA-256 dig
 - `inventory_roots` is a non-empty list of canonical relative POSIX directory paths. Roots must exist and must not overlap.
 - Every `files[].path` must be a canonical relative POSIX path located inside exactly one inventory root.
 - Every protected regular file must appear in `files` or in `mutable_paths`.
-- `mutable_paths` contains exact file paths, not directory prefixes. Mutable files are inventoried for presence/type safety but are not hash-verified; use this only for narrowly scoped runtime state.
+- `critical_paths` is a non-empty list of required critical system files. Every path must be inside an inventory root, appear in `files`, and be marked `critical: true`. Missing entries or entries marked non-critical fail closed.
+- `mutable_paths` contains exact file paths, not directory prefixes. Mutable files must exist as regular files and are inventoried for presence/type safety but are not hash-verified; use this only for narrowly scoped runtime state.
 - Symlinks and non-regular files inside inventory roots are rejected, including symlinked directories.
 - Missing inventory roots and directory enumeration errors are critical failures.
 - Paths containing `..`, `.`, empty components, backslashes, absolute prefixes, or repeated separators are invalid.
