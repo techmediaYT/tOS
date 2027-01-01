@@ -248,7 +248,7 @@ int sanitize(int argc,char**argv){
   if(chosen=="block"&&!bl)throw std::runtime_error("SCSI device does not advertise a supported SANITIZE erase action; USB flash drives commonly lack this capability");
   desc="SCSI SANITIZE "+chosen+(tran=="usb"?" (USB mass-storage pass-through)":"");
  }
- std::cout<<"Target: "<<dev<<" ("<<model<<")\nSerial: "<<serial<<"\nTransport: "<<tran<<"\nMethod: "<<desc<<"\nPasses: "<<(multiPass?2:1)<<"\nThis erases the entire device, including all partitions/namespaces.\n"<<"Automatic USB port power-off: "<<(autoDisconnect?"OPTED IN":"disabled (default)")<<"\n";
+ std::cout<<"Target: "<<dev<<" ("<<model<<")\nSerial: "<<serial<<"\nTransport: "<<tran<<"\nMethod: "<<desc<<"\nPasses: "<<(multiPass?2:1)<<"\nThis SANITIZE operation targets the entire device, including all partitions/namespaces.\n"<<"Automatic USB port power-off: "<<(autoDisconnect?"OPTED IN":"disabled (default)")<<"\n";
  if(!execute){std::cout<<"DRY RUN: no erase command sent. Add --execute and type SANITIZE "<<dev.string()<<" "<<serial<<" to proceed.\n";return 0;}
  std::cerr<<"First confirmation — type exactly SANITIZE "<<dev.string()<<" "<<serial<<":\n> "<<std::flush;std::string confirm;if(!std::getline(std::cin,confirm)||confirm!="SANITIZE "+dev.string()+" "+serial)throw std::runtime_error("device confirmation mismatch; cancelled");
  std::cerr<<"Final confirmation — type exactly: I understand this will permanently erase all data on this drive\n> "<<std::flush;std::string phraseConfirm;if(!std::getline(std::cin,phraseConfirm)||phraseConfirm!="I understand this will permanently erase all data on this drive")throw std::runtime_error("confirmation phrase mismatch; sanitize cancelled");
