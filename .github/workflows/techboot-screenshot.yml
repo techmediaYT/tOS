@@ -1,0 +1,59 @@
+name: techBoot Qt screenshot
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "tools/techboot/**"
+      - ".github/workflows/techboot-screenshot.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  qt-screenshot:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Qt, virtual display, and screenshot tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ qt6-base-dev xvfb imagemagick fonts-inter
+
+      - name: Configure and build the real Qt application
+        run: |
+          cmake -S tools/techboot -B build/techboot -DTECHBOOT_BUILD_LINUX=ON
+          cmake --build build/techboot --parallel
+
+      - name: Capture the Qt demo window
+        env:
+          QT_QPA_PLATFORM: xcb
+        run: |
+          mkdir -p artifacts
+          xvfb-run -a -s "-screen 0 1440x1000x24" bash -lc '
+            export QT_QPA_PLATFORM=xcb
+            ./build/techboot/techboot --demo &
+            app_pid=$!
+            cleanup() { kill "$app_pid" 2>/dev/null || true; }
+            trap cleanup EXIT
+            for attempt in $(seq 1 30); do
+              if kill -0 "$app_pid" 2>/dev/null; then
+                sleep 1
+                break
+              fi
+              sleep 1
+            done
+            sleep 2
+            import -window root artifacts/techboot-qt.png
+            test -s artifacts/techboot-qt.png
+          '
+
+      - name: Upload screenshot artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: techboot-qt-screenshot
+          path: artifacts/techboot-qt.png
+          if-no-files-found: error
+          retention-days: 14
