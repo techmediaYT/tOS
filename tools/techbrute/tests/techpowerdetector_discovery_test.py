@@ -32,7 +32,7 @@ class DiscoveryTests(unittest.TestCase):
             self.assertTrue(result["usb_devices"][0]["is_hub"])
             self.assertTrue(result["usb_devices"][0]["supports_sysfs_authorization_toggle"])
             self.assertEqual(result["hwmon_sensors"][0]["channels"][0]["value"], "5000")
-            self.assertFalse(result["capabilities"]["electrical_port_power_switch"])
+            self.assertEqual(result["capabilities"]["electrical_port_power_switch"], "conditional_usb_hub_backend_requires_probe")
             self.assertFalse(result["hwmon_sensors"][0]["mapped_to_usb_port"])
 
     def test_empty_sysfs_is_safe_and_read_only(self):
