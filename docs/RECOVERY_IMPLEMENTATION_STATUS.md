@@ -9,6 +9,7 @@ This file separates code that exists in the repository from the target architect
 ## Implemented in the repository
 
 - tools/toserkscan.py: read-only assessor for candidate tOS roots that have already been mounted by a trusted environment.
+- Optional `--discover-mounted` mode enumerates already-mounted non-pseudo filesystems with findmnt and assesses candidate roots. It never mounts, unmounts, or changes storage; it does not yet discover or mount unmounted partitions.
 - The assessor checks the tOS release marker, a detached signature over the integrity manifest, manifest format, and SHA-256 hashes for files explicitly listed in that signed manifest.
 - Critical listed-file failures produce a critical assessment; non-critical listed-file failures produce degraded.
 - Format 2 requires explicit `critical_paths`: each declared essential system file must be present in the signed manifest and marked critical. Missing entries or attempts to downgrade them are critical failures.
@@ -27,7 +28,7 @@ This file separates code that exists in the repository from the target architect
 - Installer support for creating, sizing, mounting, protecting, or rebuilding /techRecovery.
 - A tRDE desktop session or recovery-specific techConsole / techconfig -g integration.
 - A bootable tOSERK Live image, image signing/release pipeline, boot-chain verification, or independently embedded release trust root.
-- Automatic disk/partition discovery and safe read-only mounting. The current scanner accepts only caller-supplied, already-mounted roots.
+- Automatic discovery of unmounted disk partitions and controlled read-only mounting. Mounted-root discovery is available, but candidate partitions must already be mounted by a separately trusted environment.
 - A production release pipeline that invokes and reviews the manifest generator, reproducible build provenance, key rotation/revocation process, or production trust-root provisioning for tOS. The scanner's default public-key path is only a convention until packaging supplies and protects the key.
 - A production release manifest generator and reviewed, complete inventory of every protected OS tree. Format 2 supports closed-world checks, but no production manifest currently proves that all crucial tOS system files are covered.
 - The /base encrypted rebuild vault, transactional techUpdateHelper writer, rollback generations, or tRE read-only consumer.
