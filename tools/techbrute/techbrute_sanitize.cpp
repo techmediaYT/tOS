@@ -56,9 +56,9 @@ int sanitize(int argc,char**argv){
  for(int i=3;i<argc;i++){std::string a=argv[i];if(a=="--execute")execute=true;else if(a=="--dry-run")execute=false;else if(a=="--safe-mode")safeMode=true;else if(a=="--method"&&i+1<argc)method=argv[++i];else throw std::runtime_error("unknown sanitize option: "+a);}
  if(method!="auto"&&method!="crypto"&&method!="block"&&method!="secure-discard")throw std::runtime_error("--method must be auto, crypto, block, or secure-discard");
  std::error_code ec;auto dev=fs::canonical(path,ec);struct stat st{};if(ec||stat(dev.c_str(),&st)||!S_ISBLK(st.st_mode))throw std::runtime_error("target must be an existing whole block device");
- auto inv=run({"lsblk","-P","-b","-o","PATH,TYPE,MODEL,SERIAL,TRAN,RO,MAJ:MIN",dev.string()});if(inv.rc)throw std::runtime_error("lsblk failed");
- std::istringstream rows(inv.out);std::string row,type,model,serial,tran,ro,mm;
- while(std::getline(rows,row))if(fld(row,"PATH")==dev.string()){type=fld(row,"TYPE");model=fld(row,"MODEL");serial=fld(row,"SERIAL");tran=low(fld(row,"TRAN"));ro=fld(row,"RO");mm=fld(row,"MAJ:MIN");break;}
+ auto inv=run({"lsblk","-P","-b","-o","PATH,TYPE,MODEL,SERIAL,TRAN,RO,MAJ:MIN,SIZE",dev.string()});if(inv.rc)throw std::runtime_error("lsblk failed");
+ std::istringstream rows(inv.out);std::string row,type,model,serial,tran,ro,mm,size;
+ while(std::getline(rows,row))if(fld(row,"PATH")==dev.string()){type=fld(row,"TYPE");model=fld(row,"MODEL");serial=fld(row,"SERIAL");tran=low(fld(row,"TRAN"));ro=fld(row,"RO");mm=fld(row,"MAJ:MIN");size=fld(row,"SIZE");break;}
  if(type=="part") return sanitize_partition(dev.string(),argc,argv);
  if(type!="disk")throw std::runtime_error("target must be a whole disk or a directly addressable partition");
  if(method=="secure-discard")throw std::runtime_error("--method secure-discard is partition-only; whole drives use controller-native sanitize");
@@ -70,7 +70,36 @@ int sanitize(int argc,char**argv){
  auto rootdev=root.out.substr(0,root.out.find_first_of("\r\n"));
  auto ta=run({"lsblk","-s","-nrpo","MAJ:MIN",dev.string()});auto ra=run({"lsblk","-s","-nrpo","MAJ:MIN",rootdev});if(ta.rc||ra.rc)throw std::runtime_error("cannot resolve physical ancestry; refusing sanitize");
  std::istringstream ti(ta.out),ri(ra.out);std::vector<std::string> ids;std::string id;while(ti>>id)ids.push_back(id);bool systemTarget=false;while(ri>>id)if(std::find(ids.begin(),ids.end(),id)!=ids.end())systemTarget=true;
- if(systemTarget){std::cerr<<"WARNING: this is the running system/root device. Sanitizing it can immediately crash or permanently destroy this OS.\\n";if(execute&&!authorize_system_sanitize(safeMode))throw std::runtime_error("system drive authorization failed; sanitize cancelled");}
+ if(systemTarget){
+  auto exeSource=run({"findmnt","-n","-o","SOURCE","-T","/proc/self/exe"});
+  bool bruteOnTarget=false;
+  if(!exeSource.rc&&!exeSource.out.empty()){
+   auto exePath=exeSource.out.substr(0,exeSource.out.find_first_of("\r\n"));
+   auto exeAnc=run({"lsblk","-s","-nrpo","MAJ:MIN",exePath});
+   if(!exeAnc.rc){std::istringstream ei(exeAnc.out);std::string e;while(ei>>e)if(std::find(ids.begin(),ids.end(),e)!=ids.end())bruteOnTarget=true;}
+  }
+  std::cerr<<"\n============================================================\n"
+           <<"                 SYSTEM DRIVE DETECTED\n"
+           <<"============================================================\n"
+           <<"Target specifications:\n"
+           <<"  Device:       "<<dev<<"\n"
+           <<"  Model:        "<<(model.empty()?"Unknown":model)<<"\n"
+           <<"  Serial:       "<<serial<<"\n"
+           <<"  Transport:    "<<(tran.empty()?"Unknown":tran)<<"\n"
+           <<"  Capacity:     "<<(size.empty()?"Unknown":size+" bytes")<<"\n"
+           <<"  Root device:  YES\n"
+           <<"  System disk:  YES\n"
+           <<"  techBrute on target: "<<(bruteOnTarget?"YES":"NO / could not verify")<<"\n\n"
+           <<"WARNING: SYSTEM DRIVE SANITIZATION\n"
+           <<"This drive hosts the running operating system. Sanitizing it can permanently destroy the OS,\n"
+           <<"immediately crash or freeze the system, destroy partitions and data, and make the system\n"
+           <<"unbootable. This operation is irreversible.\n";
+  if(bruteOnTarget)std::cerr<<"CRITICAL: techBrute itself is running from this drive. Erasing it while the\n"
+                              <<"program and its supporting files are in use may corrupt the whole disk,\n"
+                              <<"not merely interrupt techBrute.\n";
+  std::cerr<<"============================================================\n";
+  if(execute&&!authorize_system_sanitize(safeMode))throw std::runtime_error("system drive authorization failed; sanitize cancelled");
+ }
  auto mp=run({"lsblk","-nrpo","MOUNTPOINT",dev.string()});if(mp.rc)throw std::runtime_error("cannot verify mount state");std::istringstream mi(mp.out);std::string ml;while(std::getline(mi,ml))if(!ml.empty()&&!systemTarget)throw std::runtime_error("target or a child partition is mounted; unmount all partitions first");
  auto holders=fs::path("/sys/class/block")/dev.filename()/"holders";if(fs::exists(holders)&&fs::directory_iterator(holders)!=fs::directory_iterator()&&!systemTarget)throw std::runtime_error("target has active RAID/device-mapper holders");
  std::string controller=dev.string(),chosen,desc;
