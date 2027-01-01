@@ -169,7 +169,7 @@ public:
         auto *hint = new QLabel(QStringLiteral("UEFI-first  ·  Existing firmware entries are preserved"), this); hint->setObjectName(QStringLiteral("status")); root->addWidget(hint);
         connect(refresh, &QPushButton::clicked, this, [this]{ refreshEntries(); });
         connect(check, &QPushButton::clicked, this, [this]{ startupCheck(); });
-        connect(advanced, &QPushButton::clicked, this, [this]{ QMessageBox::information(this, QStringLiteral("Advanced startup"), QStringLiteral("Recovery entries will appear here when an independently bootable tRE or external tOSERK environment is detected. No recovery environment is currently registered by this prototype.")); });
+        connect(advanced, &QPushButton::clicked, this, [this]{ advancedStartup(); });
         connect(power, &QPushButton::clicked, this, [this]{ powerMenu(); });
         connect(m_list, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *item){ launch(item); });
         refreshEntries();
@@ -188,7 +188,9 @@ private:
     }
     void launch(QListWidgetItem *item) {
         const int i = m_list->row(item); if (i < 0 || i >= m_entries.size()) return;
-        const auto e = m_entries.at(i);
+        bootEntry(m_entries.at(i));
+    }
+    void bootEntry(const BootEntry &e) {
         const auto answer = QMessageBox::warning(this, QStringLiteral("Boot %1?").arg(e.name),
             QStringLiteral("The next reboot will select UEFI entry %1 (%2). techBoot will only set BootNext; it will not delete or reorder any firmware entries. Continue?").arg(e.number, e.name),
             QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
@@ -201,6 +203,85 @@ private:
         if (!QProcess::startDetached(QStringLiteral("systemctl"), {QStringLiteral("reboot")})) {
             QProcess::startDetached(QStringLiteral("efibootmgr"), {QStringLiteral("-N")});
             QMessageBox::critical(this, QStringLiteral("Restart failed"), QStringLiteral("The restart request failed. techBoot attempted to clear the one-time BootNext selection."));
+        }
+    }
+    void advancedStartup() {
+        QDialog dialog(this);
+        dialog.setWindowTitle(QStringLiteral("Advanced startup"));
+        dialog.setMinimumSize(620, 480);
+        dialog.setStyleSheet(styleSheet());
+        auto *layout = new QVBoxLayout(&dialog);
+        auto *heading = new QLabel(QStringLiteral("Advanced startup"), &dialog);
+        heading->setStyleSheet("font-size:25px;font-weight:650;");
+        layout->addWidget(heading);
+        auto *description = new QLabel(QStringLiteral("Recovery, alternate boot targets and firmware tools"), &dialog);
+        description->setObjectName(QStringLiteral("status"));
+        layout->addWidget(description);
+
+        auto *recoveryTitle = new QLabel(QStringLiteral("RECOVERY ENVIRONMENTS"), &dialog);
+        recoveryTitle->setObjectName(QStringLiteral("section"));
+        layout->addWidget(recoveryTitle);
+        auto *recoveryList = new QListWidget(&dialog);
+        recoveryList->setSpacing(6);
+        layout->addWidget(recoveryList, 1);
+        QVector<BootEntry> recoveryEntries;
+        for (const auto &entry : m_entries) {
+            const QString n = entry.name.toLower();
+            if (n.contains(QStringLiteral("tre")) || n.contains(QStringLiteral("techrecovery")) ||
+                n.contains(QStringLiteral("toserk")) || n.contains(QStringLiteral("erk")) ||
+                n.contains(QStringLiteral("recovery"))) {
+                recoveryEntries.push_back(entry);
+                auto *item = new QListWidgetItem(QStringLiteral("%1   ·   UEFI %2").arg(entry.name, entry.number), recoveryList);
+                item->setSizeHint(QSize(0, 54));
+            }
+        }
+        if (recoveryEntries.isEmpty()) {
+            auto *empty = new QLabel(QStringLiteral("No registered tRE or tOSERK boot entry was detected. Connect external tOSERK media or install an independently bootable tRE to make it available here."), &dialog);
+            empty->setWordWrap(true);
+            empty->setStyleSheet("color:#A8A4B5;padding:12px;background:#1A1B24;border:1px solid #34313F;border-radius:10px;");
+            layout->addWidget(empty);
+        }
+        auto *otherTitle = new QLabel(QStringLiteral("OTHER STARTUP TOOLS"), &dialog);
+        otherTitle->setObjectName(QStringLiteral("section"));
+        layout->addWidget(otherTitle);
+        auto *tools = new QHBoxLayout;
+        auto *checkButton = new QPushButton(QStringLiteral("Startup check"), &dialog);
+        auto *firmwareButton = new QPushButton(QStringLiteral("UEFI firmware settings"), &dialog);
+        tools->addWidget(checkButton);
+        tools->addWidget(firmwareButton);
+        tools->addStretch();
+        layout->addLayout(tools);
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+        auto *bootButton = buttons->addButton(QStringLiteral("Boot selected recovery"), QDialogButtonBox::AcceptRole);
+        bootButton->setObjectName(QStringLiteral("primary"));
+        bootButton->setEnabled(!recoveryEntries.isEmpty());
+        layout->addWidget(buttons);
+        connect(recoveryList, &QListWidget::currentRowChanged, bootButton, [bootButton](int row){ bootButton->setEnabled(row >= 0); });
+        connect(recoveryList, &QListWidget::itemDoubleClicked, &dialog, [&dialog, &recoveryEntries](QListWidgetItem *item) {
+            const int row = item ? item->listWidget()->row(item) : -1;
+            if (row >= 0 && row < recoveryEntries.size()) {
+                dialog.setProperty("selectedBootNumber", recoveryEntries.at(row).number);
+                dialog.accept();
+            }
+        });
+        connect(checkButton, &QPushButton::clicked, &dialog, [this]{ startupCheck(); });
+        connect(firmwareButton, &QPushButton::clicked, &dialog, [this, &dialog] {
+            const auto answer = QMessageBox::warning(&dialog, QStringLiteral("Restart to firmware settings"),
+                QStringLiteral("The computer will restart and ask UEFI firmware to open its setup screen. Continue?"),
+                QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+            if (answer != QMessageBox::Yes) return;
+            QProcess p;
+            p.start(QStringLiteral("systemctl"), {QStringLiteral("reboot"), QStringLiteral("--firmware-setup")});
+            if (!p.waitForStarted(3000) || !p.waitForFinished(5000) || p.exitCode() != 0)
+                QMessageBox::warning(&dialog, QStringLiteral("Firmware setup unavailable"), QStringLiteral("This system could not schedule a reboot into UEFI firmware settings. The current session remains available."));
+        });
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        connect(bootButton, &QPushButton::clicked, &dialog, [&dialog, recoveryList] {
+            if (recoveryList->currentRow() >= 0) dialog.accept();
+        });
+        if (dialog.exec() == QDialog::Accepted) {
+            const int row = recoveryList->currentRow();
+            if (row >= 0 && row < recoveryEntries.size()) bootEntry(recoveryEntries.at(row));
         }
     }
     void startupCheck() {
