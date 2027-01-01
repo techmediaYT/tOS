@@ -155,7 +155,10 @@ protected:
     void paintEvent(QPaintEvent *) override {
         QPainter p(this); p.setRenderHint(QPainter::Antialiasing);
         if (!m_logo.isNull()) {
-            p.drawPixmap(rect().adjusted(2, 2, -2, -2), m_logo);
+            const QSize targetSize = size() - QSize(4, 4);
+            const QPixmap fitted = m_logo.scaled(targetSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            const QRect target(QPoint((width() - fitted.width()) / 2, (height() - fitted.height()) / 2), fitted.size());
+            p.drawPixmap(target, fitted);
             return;
         }
         const QString n = m_name.toLower();
