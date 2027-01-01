@@ -19,6 +19,9 @@
 #include <QDialogButtonBox>
 #include <QTextEdit>
 #include <QTimer>
+#include <QFileInfo>
+#include <QPixmap>
+#include <QStringList>
 #include <algorithm>
 
 struct BootEntry {
@@ -73,14 +76,71 @@ static QVector<BootEntry> discoverEntries(QString *diagnostic) {
     return entries;
 }
 
+static QStringList distroLogoIds(const QString &label) {
+    const QString n = label.toLower();
+    QStringList ids;
+    // Prefer specific IDs before broad family matches.
+    if (n.contains(QStringLiteral("linux mint")) || n.contains(QStringLiteral("mint"))) ids << QStringLiteral("linuxmint") << QStringLiteral("mint");
+    else if (n.contains(QStringLiteral("opensuse")) || n.contains(QStringLiteral("open suse"))) ids << QStringLiteral("opensuse") << QStringLiteral("suse");
+    else if (n.contains(QStringLiteral("kali"))) ids << QStringLiteral("kali");
+    else if (n.contains(QStringLiteral("pop!_os")) || n.contains(QStringLiteral("pop os"))) ids << QStringLiteral("pop-os") << QStringLiteral("popos");
+    else if (n.contains(QStringLiteral("elementary"))) ids << QStringLiteral("elementary");
+    else if (n.contains(QStringLiteral("zorin"))) ids << QStringLiteral("zorin");
+    else if (n.contains(QStringLiteral("manjaro"))) ids << QStringLiteral("manjaro");
+    else if (n.contains(QStringLiteral("endeavour"))) ids << QStringLiteral("endeavouros") << QStringLiteral("endeavour");
+    else if (n.contains(QStringLiteral("arch"))) ids << QStringLiteral("archlinux") << QStringLiteral("arch");
+    else if (n.contains(QStringLiteral("debian"))) ids << QStringLiteral("debian");
+    else if (n.contains(QStringLiteral("ubuntu"))) ids << QStringLiteral("ubuntu");
+    else if (n.contains(QStringLiteral("fedora"))) ids << QStringLiteral("fedora");
+    else if (n.contains(QStringLiteral("nix"))) ids << QStringLiteral("nixos");
+    else if (n.contains(QStringLiteral("gentoo"))) ids << QStringLiteral("gentoo");
+    else if (n.contains(QStringLiteral("alpine"))) ids << QStringLiteral("alpine");
+    else if (n.contains(QStringLiteral("rocky"))) ids << QStringLiteral("rocky");
+    else if (n.contains(QStringLiteral("alma"))) ids << QStringLiteral("almalinux") << QStringLiteral("alma");
+    else if (n.contains(QStringLiteral("oracle"))) ids << QStringLiteral("oraclelinux") << QStringLiteral("oracle");
+    else if (n.contains(QStringLiteral("windows"))) ids << QStringLiteral("windows");
+    else if (n.contains(QStringLiteral("tos")) || n.contains(QStringLiteral("tech"))) ids << QStringLiteral("tos");
+    return ids;
+}
+
+static QString resolveDistroLogo(const QString &label) {
+    const QStringList ids = distroLogoIds(label);
+    const QStringList roots = {
+        QStringLiteral("/usr/share/techBoot/logos"),
+        QStringLiteral("/usr/local/share/techBoot/logos"),
+        QStringLiteral("/usr/share/pixmaps"),
+        QStringLiteral("/usr/share/icons/hicolor/256x256/apps"),
+        QStringLiteral("/usr/share/icons/hicolor/128x128/apps"),
+        QStringLiteral("/usr/share/icons/hicolor/64x64/apps"),
+        QStringLiteral("/usr/share/icons/hicolor/48x48/apps"),
+        QStringLiteral("/usr/share/icons/hicolor/32x32/apps")
+    };
+    const QStringList suffixes = {QStringLiteral(".png"), QStringLiteral(".webp"), QStringLiteral(".jpg"), QStringLiteral(".jpeg")};
+    for (const QString &id : ids) {
+        for (const QString &root : roots) {
+            for (const QString &suffix : suffixes) {
+                const QString path = root + QLatin1Char('/') + id + suffix;
+                if (QFileInfo::isFile(path) && QFileInfo(path).isReadable()) return path;
+            }
+        }
+    }
+    return {};
+}
+
 class OsMark final : public QWidget {
 public:
     explicit OsMark(QString name, QWidget *parent = nullptr) : QWidget(parent), m_name(std::move(name)) {
         setFixedSize(42, 42);
+        const QString logoPath = resolveDistroLogo(m_name);
+        if (!logoPath.isEmpty()) m_logo.load(logoPath);
     }
 protected:
     void paintEvent(QPaintEvent *) override {
         QPainter p(this); p.setRenderHint(QPainter::Antialiasing);
+        if (!m_logo.isNull()) {
+            p.drawPixmap(rect().adjusted(2, 2, -2, -2), m_logo);
+            return;
+        }
         const QString n = m_name.toLower();
         if (n.contains("windows")) {
             p.setPen(Qt::NoPen);
@@ -105,6 +165,7 @@ protected:
     }
 private:
     QString m_name;
+    QPixmap m_logo;
 };
 
 class EntryWidget final : public QFrame {
