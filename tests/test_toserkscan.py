@@ -15,7 +15,9 @@ class ToserkscanTests(unittest.TestCase):
         (self.root / "etc").mkdir()
         (self.root / "usr/lib/tos").mkdir(parents=True)
         (self.root / "etc/tos-release").write_text("ID=tos\n")
-        self.key = self.root / "trusted.pub"
+        self.trust_temp = tempfile.TemporaryDirectory()
+        self.trust_root = Path(self.trust_temp.name)
+        self.key = self.trust_root / "trusted.pub"
         self.key.write_text("test key")
         self.payload = self.root / "usr/lib/tos/core.bin"
         self.payload.write_bytes(b"known-good")
@@ -30,6 +32,7 @@ class ToserkscanTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+        self.trust_temp.cleanup()
 
     def write_manifest(self, files):
         self.manifest.write_text(json.dumps({"format": 1, "files": files}))
@@ -88,6 +91,16 @@ class ToserkscanTests(unittest.TestCase):
         self.assertEqual(result.status, "critical")
 
 
+
+    @patch("tools.toserkscan.subprocess.run")
+    def test_trust_key_inside_candidate_root_is_critical(self, run):
+        run.side_effect = self.verify_ok
+        candidate_key = self.root / "candidate.pub"
+        candidate_key.write_text("attacker-controlled key")
+        result = assess(self.root, candidate_key)
+        self.assertEqual(result.status, "critical")
+        self.assertIn("trusted_key", [check.name for check in result.checks])
+
     @patch("tools.toserkscan.subprocess.run")
     def test_symlinked_manifest_parent_is_critical(self, run):
         run.side_effect = self.verify_ok
@@ -103,11 +116,11 @@ class ToserkscanTests(unittest.TestCase):
     @patch("tools.toserkscan.subprocess.run")
     def test_symlinked_trusted_key_parent_is_critical(self, run):
         run.side_effect = self.verify_ok
-        real_dir = self.root / "trusted"
+        real_dir = self.trust_root / "trusted"
         real_dir.mkdir()
         real_key = real_dir / "key.pem"
         real_key.write_text("test key")
-        link_dir = self.root / "key-link"
+        link_dir = self.trust_root / "key-link"
         link_dir.symlink_to(real_dir, target_is_directory=True)
         result = assess(self.root, link_dir / "key.pem")
         self.assertEqual(result.status, "critical")
