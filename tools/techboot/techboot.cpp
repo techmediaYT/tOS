@@ -163,11 +163,14 @@ public:
         auto *advanced = new QPushButton(QStringLiteral("Advanced startup"), this);
         auto *check = new QPushButton(QStringLiteral("Startup check"), this);
         auto *power = new QPushButton(QStringLiteral("Power  ⏻"), this);
+        auto *boot = new QPushButton(QStringLiteral("Boot selected"), this); boot->setObjectName(QStringLiteral("primary")); boot->setEnabled(false);
         auto *refresh = new QPushButton(QStringLiteral("↻"), this); refresh->setToolTip(QStringLiteral("Refresh firmware entries"));
-        actions->addWidget(advanced); actions->addWidget(check); actions->addStretch(); actions->addWidget(refresh); actions->addWidget(power);
+        actions->addWidget(advanced); actions->addWidget(check); actions->addStretch(); actions->addWidget(boot); actions->addWidget(refresh); actions->addWidget(power);
         root->addLayout(actions);
         auto *hint = new QLabel(QStringLiteral("UEFI-first  ·  Existing firmware entries are preserved"), this); hint->setObjectName(QStringLiteral("status")); root->addWidget(hint);
-        connect(refresh, &QPushButton::clicked, this, [this]{ refreshEntries(); });
+        connect(refresh, &QPushButton::clicked, this, [this, boot]{ refreshEntries(); boot->setEnabled(false); });
+        connect(m_list, &QListWidget::currentRowChanged, boot, [boot](int row){ boot->setEnabled(row >= 0); });
+        connect(boot, &QPushButton::clicked, this, [this]{ if (auto *item = m_list->currentItem()) launch(item); });
         connect(check, &QPushButton::clicked, this, [this]{ startupCheck(); });
         connect(advanced, &QPushButton::clicked, this, [this]{ advancedStartup(); });
         connect(power, &QPushButton::clicked, this, [this]{ powerMenu(); });
@@ -295,10 +298,12 @@ private:
         QMessageBox::information(this, QStringLiteral("Startup check"), report);
     }
     void powerMenu() {
-        QMessageBox box(QMessageBox::Question, QStringLiteral("Power"), QStringLiteral("Choose a power action."), QMessageBox::NoButton, this);
+        // Power is intentionally limited to the two actions in the tBoard mockup.
+        // Firmware setup and recovery tools live under Advanced startup.
+        QMessageBox box(QMessageBox::Question, QStringLiteral("Power"), QStringLiteral("Restart or shut down this computer?"), QMessageBox::NoButton, this);
         auto *restart = box.addButton(QStringLiteral("Restart"), QMessageBox::AcceptRole);
         auto *shutdown = box.addButton(QStringLiteral("Shut down"), QMessageBox::DestructiveRole);
-        box.addButton(QMessageBox::Cancel);
+        box.addButton(QStringLiteral("Cancel"), QMessageBox::RejectRole);
         box.exec();
         if (box.clickedButton() == restart) QProcess::startDetached(QStringLiteral("systemctl"), {QStringLiteral("reboot")});
         if (box.clickedButton() == shutdown) QProcess::startDetached(QStringLiteral("systemctl"), {QStringLiteral("poweroff")});
