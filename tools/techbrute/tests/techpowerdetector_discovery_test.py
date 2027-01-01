@@ -40,7 +40,7 @@ class DiscoveryTests(unittest.TestCase):
             result = module.discover(tmp)
             self.assertEqual(result["usb_devices"], [])
             self.assertEqual(result["hwmon_sensors"], [])
-            self.assertFalse(result["capabilities"]["electrical_port_power_switch"])
+            self.assertEqual(result["capabilities"]["electrical_port_power_switch"], "conditional_usb_hub_backend_requires_probe")
 
 
 if __name__ == "__main__":
