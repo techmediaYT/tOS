@@ -46,7 +46,7 @@ bool open_hub(const UsbPortInfo& info, int& fd, std::string& error) {
     return true;
 }
 bool get_hub_descriptor(int fd, unsigned port, bool superspeed, std::string& error) {
-    unsigned char descriptor[64]{};
+    unsigned char descriptor[128]{};
     const unsigned char descriptor_type = superspeed ? 0x2A : 0x29;
     // Read the fixed prefix first: hub descriptor length varies with port count
     // because DeviceRemovable/PortPwrCtrlMask bitmaps grow for larger hubs.
