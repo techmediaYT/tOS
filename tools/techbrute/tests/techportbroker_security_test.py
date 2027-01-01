@@ -46,7 +46,7 @@ try:
     server.terminate()
     try: server.wait(timeout=3)
     except subprocess.TimeoutExpired: server.kill(); server.wait()
-    server=subprocess.Popen([binary,"--serve"],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True)
+    server=subprocess.Popen([binary,"--serve"],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True,env=test_env)
     restored=False
     for _ in range(100):
         if server.poll() is not None: raise RuntimeError(server.stderr.read())
