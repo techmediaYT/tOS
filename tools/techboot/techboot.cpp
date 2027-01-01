@@ -22,12 +22,19 @@
 #include <QFileInfo>
 #include <QPixmap>
 #include <QStringList>
+#include <QDir>
+#include <QDirIterator>
+#include <QTemporaryDir>
+#include <QImage>
+#include <QImageReader>
+#include <QSaveFile>
 #include <algorithm>
 
 struct BootEntry {
     QString number;
     QString name;
     QString devicePath;
+    QString espPartUuid;
     bool active = false;
 };
 
@@ -59,6 +66,9 @@ static QVector<BootEntry> discoverEntries(QString *diagnostic) {
         e.active = !m.captured(2).isEmpty();
         e.name = m.captured(3).trimmed();
         if (e.name.isEmpty()) continue;
+        const QRegularExpression gptGuid(QStringLiteral(R"(HD\\(\\d+,GPT,([0-9A-Fa-f-]{36}),)"), QRegularExpression::CaseInsensitiveOption);
+        const auto guidMatch = gptGuid.match(line);
+        if (guidMatch.hasMatch()) e.espPartUuid = guidMatch.captured(1);
         const int hd = line.indexOf(QStringLiteral("HD("));
         if (hd >= 0) {
             const int end = line.indexOf(QStringLiteral(")/"), hd);
@@ -144,11 +154,206 @@ static QString resolveDistroLogo(const QString &label) {
     return {};
 }
 
+
+static bool runCommandOk(const QString &program, const QStringList &args,
+                         QString *standardOutput = nullptr, int timeoutMs = 10000) {
+    QProcess p;
+    p.start(program, args);
+    if (!p.waitForStarted(3000)) return false;
+    if (!p.waitForFinished(timeoutMs)) {
+        p.kill();
+        p.waitForFinished();
+        return false;
+    }
+    if (standardOutput) *standardOutput = QString::fromLocal8Bit(p.readAllStandardOutput());
+    return p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0;
+}
+
+static QString normalizedId(QString value) {
+    value = value.trimmed().toLower();
+    value.replace(QRegularExpression(QStringLiteral("[^a-z0-9]+")), QStringLiteral("-"));
+    while (value.startsWith(QLatin1Char('-'))) value.remove(0, 1);
+    while (value.endsWith(QLatin1Char('-'))) value.chop(1);
+    return value;
+}
+
+static QString rootSpecFromEsp(const QString &espMount, const QString &entryLabel) {
+    QStringList candidates;
+    QStringList configFiles;
+    const QString loaderDir = espMount + QStringLiteral("/loader/entries");
+    QDir loader(loaderDir);
+    if (loader.exists()) {
+        const auto files = loader.entryInfoList({QStringLiteral("*.conf")}, QDir::Files | QDir::NoSymLinks);
+        for (const QFileInfo &fi : files) configFiles << fi.absoluteFilePath();
+    }
+
+    const QStringList grubRoots = {
+        espMount + QStringLiteral("/EFI"),
+        espMount + QStringLiteral("/grub"),
+        espMount + QStringLiteral("/grub2")
+    };
+    for (const QString &root : grubRoots) {
+        QDir dir(root);
+        if (!dir.exists()) continue;
+        QDirIterator it(root, {QStringLiteral("grub.cfg")}, QDir::Files | QDir::NoSymLinks,
+                        QDirIterator::Subdirectories);
+        while (it.hasNext() && configFiles.size() < 80) configFiles << it.next();
+    }
+
+    const QRegularExpression rootToken(
+        QStringLiteral(R"((?:^|\s)root=(UUID=[^\s"']+|PARTUUID=[^\s"']+|/dev/[^\s"']+))"),
+        QRegularExpression::CaseInsensitiveOption);
+    const QString wanted = entryLabel.trimmed();
+    for (const QString &path : configFiles) {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly)) continue;
+        if (file.size() > 1024 * 1024) continue;
+        const QString content = QString::fromUtf8(file.readAll());
+        if (!content.contains(wanted, Qt::CaseInsensitive)) continue;
+        auto it = rootToken.globalMatch(content);
+        while (it.hasNext()) {
+            const QString spec = it.next().captured(1).trimmed();
+            if (!candidates.contains(spec)) candidates << spec;
+        }
+    }
+    // A multi-entry GRUB config often contains several roots. Never guess which
+    // one belongs to a firmware label when the config cannot disambiguate it.
+    return candidates.size() == 1 ? candidates.first() : QString();
+}
+
+static QString resolveRootDevice(const QString &rootSpec) {
+    QString output;
+    if (rootSpec.startsWith(QStringLiteral("UUID="), Qt::CaseInsensitive)) {
+        if (runCommandOk(QStringLiteral("blkid"), {QStringLiteral("-U"), rootSpec.mid(5)}, &output))
+            return output.trimmed();
+    } else if (rootSpec.startsWith(QStringLiteral("PARTUUID="), Qt::CaseInsensitive)) {
+        if (runCommandOk(QStringLiteral("blkid"),
+                         {QStringLiteral("-t"), rootSpec, QStringLiteral("-o"), QStringLiteral("device")}, &output))
+            return output.trimmed().section(QLatin1Char('\n'), 0, 0).trimmed();
+    } else if (rootSpec.startsWith(QStringLiteral("/dev/"))) {
+        const QFileInfo device(rootSpec);
+        if (device.exists() && device.isSymLink()) return device.canonicalFilePath();
+        if (device.exists()) return device.absoluteFilePath();
+    }
+    return {};
+}
+
+static QString osReleaseValue(const QString &contents, const QString &key) {
+    const QRegularExpression re(QStringLiteral("^") + QRegularExpression::escape(key) +
+                                QStringLiteral("=(.*)$"), QRegularExpression::MultilineOption);
+    const auto match = re.match(contents);
+    if (!match.hasMatch()) return {};
+    QString value = match.captured(1).trimmed();
+    if (value.size() >= 2 && ((value.startsWith('"') && value.endsWith('"')) ||
+                              (value.startsWith('\'') && value.endsWith('\''))))
+        value = value.mid(1, value.size() - 2);
+    return value;
+}
+
+static QString cacheExternalDistroLogo(const BootEntry &entry) {
+    if (entry.espPartUuid.isEmpty()) return {};
+    QString espDeviceOutput;
+    const QString espPartUuid = entry.espPartUuid;
+    if (!runCommandOk(QStringLiteral("blkid"),
+                      {QStringLiteral("-t"), QStringLiteral("PARTUUID=") + espPartUuid,
+                       QStringLiteral("-o"), QStringLiteral("device")}, &espDeviceOutput))
+        return {};
+    const QString espDevice = espDeviceOutput.section(QLatin1Char('\n'), 0, 0).trimmed();
+    if (espDevice.isEmpty()) return {};
+
+    QTemporaryDir espMount(QStringLiteral("/tmp/techboot-esp-XXXXXX"));
+    if (!espMount.isValid()) return {};
+    espMount.setAutoRemove(false);
+    if (!runCommandOk(QStringLiteral("mount"),
+                      {QStringLiteral("-o"), QStringLiteral("ro,nosuid,nodev,noexec"),
+                       espDevice, espMount.path()}))
+        return {};
+
+    const QString rootSpec = rootSpecFromEsp(espMount.path(), entry.name);
+    const bool espUnmounted = runCommandOk(QStringLiteral("umount"), {espMount.path()});
+    if (espUnmounted) QDir().rmdir(espMount.path());
+    if (!espUnmounted || rootSpec.isEmpty()) return {};
+
+    const QString rootDevice = resolveRootDevice(rootSpec);
+    if (rootDevice.isEmpty()) return {};
+    QTemporaryDir rootMount(QStringLiteral("/tmp/techboot-root-XXXXXX"));
+    if (!rootMount.isValid()) return {};
+    rootMount.setAutoRemove(false);
+    if (!runCommandOk(QStringLiteral("mount"),
+                      {QStringLiteral("-o"), QStringLiteral("ro,nosuid,nodev,noexec"),
+                       rootDevice, rootMount.path()}))
+        return {};
+
+    QString logoPath;
+    QString distroId;
+    QFile osRelease(rootMount.path() + QStringLiteral("/etc/os-release"));
+    if (osRelease.open(QIODevice::ReadOnly) && osRelease.size() <= 65536) {
+        const QString release = QString::fromUtf8(osRelease.readAll());
+        distroId = normalizedId(osReleaseValue(release, QStringLiteral("ID")));
+        QStringList ids;
+        if (!distroId.isEmpty()) ids << distroId;
+        const QString logoName = normalizedId(osReleaseValue(release, QStringLiteral("LOGO")));
+        if (!logoName.isEmpty() && !ids.contains(logoName)) ids << logoName;
+        const QStringList roots = {
+            QStringLiteral("/usr/share/techBoot/logos"),
+            QStringLiteral("/usr/local/share/techBoot/logos"),
+            QStringLiteral("/usr/share/pixmaps"),
+            QStringLiteral("/usr/share/icons/hicolor/256x256/apps"),
+            QStringLiteral("/usr/share/icons/hicolor/128x128/apps"),
+            QStringLiteral("/usr/share/icons/hicolor/64x64/apps"),
+            QStringLiteral("/usr/share/icons/hicolor/48x48/apps"),
+            QStringLiteral("/usr/share/icons/hicolor/32x32/apps")
+        };
+        const QStringList suffixes = {QStringLiteral(".png"), QStringLiteral(".webp"),
+                                       QStringLiteral(".jpg"), QStringLiteral(".jpeg")};
+        for (const QString &id : ids) {
+            for (const QString &root : roots) {
+                for (const QString &suffix : suffixes) {
+                    const QString candidatePath = rootMount.path() + root + QLatin1Char('/') + id + suffix;
+                    const QFileInfo candidate(candidatePath);
+                    if (!candidate.isFile() || !candidate.isReadable() || candidate.size() > 4 * 1024 * 1024)
+                        continue;
+                    const QString canonical = candidate.canonicalFilePath();
+                    const QString mountPrefix = QFileInfo(rootMount.path()).canonicalFilePath() + QLatin1Char('/');
+                    if (!canonical.startsWith(mountPrefix)) continue;
+                    logoPath = canonical;
+                    break;
+                }
+                if (!logoPath.isEmpty()) break;
+            }
+            if (!logoPath.isEmpty()) break;
+        }
+    }
+
+    QImage decoded;
+    if (!logoPath.isEmpty()) {
+        QImageReader reader(logoPath);
+        const QSize dimensions = reader.size();
+        if (dimensions.isValid() && dimensions.width() <= 8192 && dimensions.height() <= 8192) {
+            reader.setScaledSize(QSize(128, 128));
+            decoded = reader.read();
+        }
+    }
+
+    const bool rootUnmounted = runCommandOk(QStringLiteral("umount"), {rootMount.path()});
+    if (rootUnmounted) QDir().rmdir(rootMount.path());
+    if (!rootUnmounted || decoded.isNull() || distroId.isEmpty()) return {};
+
+    const QString cacheDir = QStringLiteral("/var/cache/techBoot/logos");
+    if (!QDir().mkpath(cacheDir)) return {};
+    const QString cachePath = cacheDir + QLatin1Char('/') + distroId + QStringLiteral(".png");
+    QSaveFile cacheFile(cachePath);
+    if (!cacheFile.open(QIODevice::WriteOnly) || !decoded.save(&cacheFile, "PNG") || !cacheFile.commit())
+        return {};
+    return cachePath;
+}
+
 class OsMark final : public QWidget {
 public:
-    explicit OsMark(QString name, QWidget *parent = nullptr) : QWidget(parent), m_name(std::move(name)) {
+    explicit OsMark(const BootEntry &entry, QWidget *parent = nullptr) : QWidget(parent), m_name(entry.name) {
         setFixedSize(42, 42);
-        const QString logoPath = resolveDistroLogo(m_name);
+        QString logoPath = resolveDistroLogo(m_name);
+        if (logoPath.isEmpty()) logoPath = cacheExternalDistroLogo(entry);
         if (!logoPath.isEmpty()) m_logo.load(logoPath);
     }
 protected:
@@ -193,7 +398,7 @@ public:
     EntryWidget(const BootEntry &entry, QWidget *parent = nullptr) : QFrame(parent), m_entry(entry) {
         setObjectName(QStringLiteral("entryCard"));
         auto *row = new QHBoxLayout(this); row->setContentsMargins(15, 11, 15, 11); row->setSpacing(14);
-        row->addWidget(new OsMark(entry.name, this));
+        row->addWidget(new OsMark(entry, this));
         auto *texts = new QVBoxLayout; texts->setSpacing(2);
         auto *name = new QLabel(entry.name, this); name->setObjectName(QStringLiteral("entryName"));
         auto *detail = new QLabel(QStringLiteral("UEFI %1%2").arg(entry.number, entry.devicePath.isEmpty() ? QString() : QStringLiteral("  ·  ") + entry.devicePath), this);
