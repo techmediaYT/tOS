@@ -38,6 +38,11 @@ jobs:
           test -x build/techbrute/techpowerdetector
           test -x build/techbrute/techportbroker
 
+      - name: Test /ptemp timing planner (no disk access)
+        run: |
+          test -x build/techbrute/techbrute-ptemp-plan
+          sh tools/techbrute/tests/ptemp-planner-test.sh build/techbrute/techbrute-ptemp-plan
+
       - name: Smoke-test detector fail-closed configuration
         run: |
           build/techbrute/techpowerdetector --help
