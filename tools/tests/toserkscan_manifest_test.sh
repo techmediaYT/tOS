@@ -80,8 +80,7 @@ mv "$root/usr/lib/tos/integrity.manifest.real" "$root/usr/lib/tos/integrity.mani
 
 mv "$root/usr/lib/tos/integrity.manifest.sig" "$root/usr/lib/tos/integrity.manifest.sig.real"
 ln -s integrity.manifest.sig.real "$root/usr/lib/tos/integrity.manifest.sig"
-"$scanner" --identify-root "$root" --public-key "$keys/release-public.pem" --json \
-  | jq -e '.integrity_status == "critical"' >/dev/null
+expect_critical '.integrity_status == "critical"'
 rm "$root/usr/lib/tos/integrity.manifest.sig"
 mv "$root/usr/lib/tos/integrity.manifest.sig.real" "$root/usr/lib/tos/integrity.manifest.sig"
 
