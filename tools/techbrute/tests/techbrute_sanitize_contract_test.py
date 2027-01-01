@@ -30,7 +30,7 @@ assert 'startSanitize(autoDisconnect->isChecked())' in gui
 assert 'a=="--multi-pass"' in s and 'multiPass?2:1' in s
 assert 'for(int pass=1;pass<=passes;++pass)' in s
 assert 'wait_nvme(controller,pass)' in s and 'wait_ata(dev.string(),pass)' in s
-assert 'state==1&&sawInProgress' in s and 's.find("sanitize")!=s.npos&&s.find("progress")!=s.npos' in s
+assert 'state==1&&sawInProgress' in s and 's.find("sanitize")!=s.npos&&(s.find("progress")!=s.npos||s.find("in process")!=s.npos)' in s
 assert 'if(systemTarget&&multiPass)throw std::runtime_error' in s
 assert s.index('if(systemTarget&&multiPass)') < s.index('authorize_system_sanitize(safeMode)')
 assert 'all "<<passes<<" controller-reported pass(es) completed' in s

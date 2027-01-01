@@ -65,7 +65,7 @@ void wait_ata(const std::string&d,int pass){
  bool sawInProgress=false;
  auto end=std::chrono::steady_clock::now()+std::chrono::hours(24);
  for(;;){auto r=run({"hdparm","--sanitize-status",d});auto s=low(r.out);if(r.rc)throw drive_lost(failure_detail(r,"hdparm"));
-  if(s.find("sanitize")!=s.npos&&s.find("progress")!=s.npos)sawInProgress=true;
+  if(s.find("sanitize")!=s.npos&&(s.find("progress")!=s.npos||s.find("in process")!=s.npos))sawInProgress=true;
   if(s.find("last sanitize operation completed without error")!=s.npos&&sawInProgress){std::cout<<"ATA reports sanitize pass "<<pass<<" completed without error.\n";return;}
   if(s.find("sanitize operation failed")!=s.npos)throw std::runtime_error("ATA reports sanitize failure: "+r.out);
   if(std::chrono::steady_clock::now()>end)throw std::runtime_error("ATA sanitize timed out; device may still be sanitizing");
