@@ -93,7 +93,7 @@ int sanitize(int argc,char**argv){
            <<"WARNING: SYSTEM DRIVE SANITIZATION\n"
            <<"This drive hosts the running operating system. Sanitizing it can permanently destroy the OS,\n"
            <<"immediately crash or freeze the system, destroy partitions and data, and make the system\n"
-           <<"unbootable. This operation is irreversible.\n";
+           <<"unbootable. This operation is irreversible.\n"\n           <<"\nTHIS IS THE FOLLOWING CONSEQUENCE OF THIS OPERATION:\n"\n           <<"  - The running operating system may crash or become unusable during sanitization.\n"\n           <<"  - hdparm or nvme-cli and their supporting runtime files may become inaccessible.\n"\n           <<"  - Drive communication and sanitize-status polling may be lost.\n"\n           <<"  - The drive may continue its firmware operation, but completion may become UNKNOWN\n"\n           <<"    until communication is restored and the device status is checked.\n"\n           <<"  - The system may become unbootable and its data may be permanently destroyed.\n";
   if(bruteOnTarget)std::cerr<<"CRITICAL: techBrute itself is running from this drive. Erasing it while the\n"
                               <<"program and its supporting files are in use may corrupt the whole disk,\n"
                               <<"not merely interrupt techBrute.\n";
