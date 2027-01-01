@@ -288,7 +288,7 @@ QJsonObject integrityAssessment(const QString &root, const QString &publicKey) {
             ? "trusted public key, manifest, or detached signature is missing or unsafe" : inputError);
         return {{"status", "critical"}, {"recommended_mode", "emergency-recovery-diagnostics-only"}, {"checks", checks}};
     }
-    QTemporaryDir verificationDirectory(QStringLiteral("/run/toserkscan-verify-XXXXXX"));
+    QTemporaryDir verificationDirectory(QStringLiteral("/tmp/toserkscan-verify-XXXXXX"));
     if (!verificationDirectory.isValid()) {
         add("manifest_trust", "critical", "cannot create private verification workspace");
         return {{"status", "critical"}, {"recommended_mode", "emergency-recovery-diagnostics-only"}, {"checks", checks}};
