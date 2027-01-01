@@ -164,11 +164,16 @@ static VOID draw_menu(EFI_SYSTEM_TABLE *st, UINTN selected, UINTN first) {
     for (UINTN row = 0; row < MAX_VISIBLE && first + row < gOptionCount; ++row) {
         UINTN index = first + row;
         CHAR16 line[256];
+        CHAR16 mark[2] = { gOptions[index].description[0], 0 };
         SPrint(line, sizeof(line), L"%s  %s",
                index == selected ? L">" : L" ", gOptions[index].description);
-        if (index == selected)
-            fill_rect(24, 150 + row * 19, 720, 18, 54, 43, 76);
-        print_at(st, 5, 8 + row, line);
+        fill_rect(24, 150 + row * 19, 720, 18,
+                  index == selected ? 54 : 27,
+                  index == selected ? 43 : 27,
+                  index == selected ? 76 : 38);
+        fill_rect(48, 150 + row * 19, 18, 18, 139, 103, 207);
+        print_at(st, 6, 8 + row, mark);
+        print_at(st, 10, 8 + row, line);
     }
     if (gOptionCount > MAX_VISIBLE)
         print_at(st, 3, 8 + MAX_VISIBLE, L"Use UP/DOWN to scroll through all detected entries.");
