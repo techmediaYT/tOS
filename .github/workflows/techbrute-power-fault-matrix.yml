@@ -41,6 +41,9 @@ jobs:
       - name: Test sanitize command safety contract
         run: python3 tools/techbrute/tests/techbrute_sanitize_contract_test.py
 
+      - name: Test fake-root sanitize detection and cancellation on a loop device
+        run: sudo bash tools/techbrute/tests/techbrute_sanitize_fake_root_test.sh "$GITHUB_WORKSPACE/build/techbrute/techbrute"
+
       - name: Test authenticated extreme-risk override contract
         run: python3 tools/techbrute/tests/techbrute_assume_risk_contract_test.py
 
