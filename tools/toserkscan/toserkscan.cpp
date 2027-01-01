@@ -128,7 +128,7 @@ QString unescapeLsblk(QString value) {
 
 QMap<QString, QString> parsePairs(const QString &line) {
     QMap<QString, QString> values;
-    static const QRegularExpression re(QStringLiteral(R"(([A-Z0-9_]+)="((?:\\.|[^"])*)")"));
+    static const QRegularExpression re(QStringLiteral(R"REGEX(([A-Z0-9_]+)="((?:\\.|[^"])*)")REGEX"));
     auto it = re.globalMatch(line);
     while (it.hasNext()) {
         const auto match = it.next();
