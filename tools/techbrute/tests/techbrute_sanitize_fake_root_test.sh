@@ -68,6 +68,7 @@ cat >"$tmp/fake_pam.c" <<'C'
 #include <security/pam_appl.h>
 #include <stdio.h>
 #include <stdlib.h>
+static const struct pam_conv *active_conversation;
 static void record(const char *event) {
   const char *path = getenv("TECHBRUTE_PAM_LOG");
   if (!path) return;
@@ -76,8 +77,9 @@ static void record(const char *event) {
 }
 int pam_start(const char *service, const char *user,
               const struct pam_conv *conversation, pam_handle_t **handle) {
-  (void)conversation;
-  if (!service || !user || !handle) return PAM_SYSTEM_ERR;
+  if (!service || !user || !conversation || !conversation->conv || !handle)
+    return PAM_SYSTEM_ERR;
+  active_conversation = conversation;
   *handle = (pam_handle_t *)0x1;
   char event[256];
   snprintf(event, sizeof(event), "pam_start:%s:%s", service, user);
@@ -85,7 +87,19 @@ int pam_start(const char *service, const char *user,
   return PAM_SUCCESS;
 }
 int pam_authenticate(pam_handle_t *handle, int flags) {
-  (void)handle; (void)flags; record("pam_authenticate"); return PAM_SUCCESS;
+  (void)handle; (void)flags;
+  struct pam_message message = { PAM_PROMPT_ECHO_OFF, "Password: " };
+  const struct pam_message *messages[] = { &message };
+  struct pam_response *responses = NULL;
+  if (!active_conversation ||
+      active_conversation->conv(1, messages, &responses,
+                                active_conversation->appdata_ptr) != PAM_SUCCESS ||
+      !responses || !responses[0].resp)
+    return PAM_AUTH_ERR;
+  free(responses[0].resp);
+  free(responses);
+  record("pam_authenticate");
+  return PAM_SUCCESS;
 }
 int pam_acct_mgmt(pam_handle_t *handle, int flags) {
   (void)handle; (void)flags; record("pam_acct_mgmt"); return PAM_SUCCESS;
