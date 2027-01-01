@@ -644,6 +644,8 @@ private:
         auto *tools = new QHBoxLayout;
         auto *checkButton = new QPushButton(QStringLiteral("Startup check"), &dialog);
         auto *firmwareButton = new QPushButton(QStringLiteral("UEFI firmware settings"), &dialog);
+        firmwareButton->setEnabled(!m_demoMode);
+        if (m_demoMode) firmwareButton->setToolTip(QStringLiteral("Disabled in safe demo mode."));
         tools->addWidget(checkButton);
         tools->addWidget(firmwareButton);
         tools->addStretch();
