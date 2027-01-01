@@ -9,7 +9,8 @@ struct UsbPortInfo {
     std::string hub_sysfs;
     unsigned hub_port = 0;
     unsigned bus = 0;
-    unsigned device = 0;\n    bool superspeed = false;
+    unsigned device = 0;
+    bool superspeed = false;
 };
 struct HubPortState {
     bool powered = false;
