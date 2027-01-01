@@ -45,9 +45,9 @@ jobs:
               sleep 1
             done
             test -n "$window_id"
-            xdotool windowmove "$window_id" 0 0
-            xdotool windowsize "$window_id" 1440 1000
-            sleep 2
+            # The application sizes itself from QScreen; do not force-resize
+            # the X11 window after Qt has laid out its responsive interface.
+            sleep 3
             import -window "$window_id" artifacts/techboot-qt.png
             identify artifacts/techboot-qt.png
             test -s artifacts/techboot-qt.png
