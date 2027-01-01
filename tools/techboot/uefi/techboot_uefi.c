@@ -171,9 +171,11 @@ static VOID draw_menu(EFI_SYSTEM_TABLE *st, UINTN selected, UINTN first) {
                   index == selected ? 43 : 27,
                   index == selected ? 76 : 38);
         fill_rect(48, 150 + row * 19, 18, 18, 139, 103, 207);
+        st->ConOut->SetAttribute(st->ConOut, index == selected ? 0x5F : 0x07);
         print_at(st, 4, 8 + row, index == selected ? L">" : L" ");
         print_at(st, 6, 8 + row, mark);
         print_at(st, 10, 8 + row, line);
+        st->ConOut->SetAttribute(st->ConOut, 0x0F);
     }
     if (gOptionCount > MAX_VISIBLE)
         print_at(st, 3, 8 + MAX_VISIBLE, L"Use UP/DOWN to scroll through all detected entries.");
