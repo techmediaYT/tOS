@@ -154,8 +154,47 @@ class ToserkscanTests(unittest.TestCase):
             "format": 2,
             "inventory_roots": ["protected"],
             "mutable_paths": mutable_paths or [],
+            "critical_paths": ["protected/core.bin"],
             "files": files,
         }))
+
+
+    @patch("tools.toserkscan.subprocess.run")
+    def test_v2_missing_required_critical_file_entry_is_critical(self, run):
+        run.side_effect = self.verify_ok
+        (self.root / "protected").mkdir()
+        self.write_v2_manifest([])
+        result = assess(self.root, self.key)
+        self.assertEqual(result.status, "critical")
+        self.assertTrue(any("required critical system file" in c.detail for c in result.checks))
+
+    @patch("tools.toserkscan.subprocess.run")
+    def test_v2_required_critical_file_cannot_be_noncritical(self, run):
+        run.side_effect = self.verify_ok
+        payload = self.root / "protected/core.bin"
+        payload.parent.mkdir()
+        payload.write_bytes(b"trusted")
+        self.write_v2_manifest([{
+            "path": "protected/core.bin",
+            "sha256": hashlib.sha256(b"trusted").hexdigest(),
+            "critical": False,
+        }])
+        result = assess(self.root, self.key)
+        self.assertEqual(result.status, "critical")
+
+    @patch("tools.toserkscan.subprocess.run")
+    def test_v2_missing_mutable_file_is_critical(self, run):
+        run.side_effect = self.verify_ok
+        payload = self.root / "protected/core.bin"
+        payload.parent.mkdir()
+        payload.write_bytes(b"trusted")
+        self.write_v2_manifest([{
+            "path": "protected/core.bin",
+            "sha256": hashlib.sha256(b"trusted").hexdigest(),
+            "critical": True,
+        }], ["protected/runtime-state"])
+        result = assess(self.root, self.key)
+        self.assertEqual(result.status, "critical")
 
     @patch("tools.toserkscan.subprocess.run")
     def test_v2_closed_inventory_is_healthy(self, run):
