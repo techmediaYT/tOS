@@ -41,7 +41,9 @@ techBoot now has two separately built frontends in `tools/techboot/`:
 - **Native pre-OS application:** `uefi/techboot_uefi.c` builds as `techBoot.efi`, a GNU-EFI x86_64 UEFI application. It reads the firmware `BootOrder` and active `Boot####` load options directly through UEFI Runtime Services, displays their descriptions in a keyboard-driven firmware-console menu, and starts the selected image through UEFI `LoadImage()` / `StartImage()`. It does not depend on Linux, Qt, efibootmgr, or a mounted root filesystem. It does not change `BootOrder` or write `BootNext`.
 - **Linux windowed test frontend:** `techboot.cpp` remains a Qt 6 Widgets application. It is for testing the menu, entry presentation, logo discovery and Linux-side diagnostics while an OS is running. It retains its existing read-only discovery and explicit BootNext/reboot confirmation behavior. It is not the pre-OS executable.
 
-The EFI application currently uses the UEFI text console for a dependable baseline. It enumerates active boot options and hands control to the selected firmware load option. The richer Qt visual design, automatic external-root logo discovery, graphical GOP rendering, mouse/touch interaction, timeout/default-entry policy, Secure Boot signing, and non-x86_64 EFI targets are not yet implemented in the EFI frontend. The EFI build is therefore a functional native UEFI boot-menu foundation, not feature parity with the Linux frontend. Firmware and hardware testing is still required; CI compilation alone does not establish that every firmware implementation will successfully launch every boot option.
+The EFI application now locates UEFI Graphics Output Protocol (GOP), paints a dark tDE-inspired background and accent selection panel, and uses the firmware text renderer for labels and keyboard instructions. It reads active entries in BootOrder, bounds-checks EFI load-option records, supports scrolling through up to 128 entries, waits on the firmware key event instead of busy-spinning, and starts the selected load option with LoadImage()/StartImage(). If a launched image returns, techBoot reports the EFI status and returns to the menu. It does not write BootOrder, BootNext, or any other firmware variable. GOP drawing is clipped to the detected resolution.
+
+This is an initial graphical firmware interface, not yet full visual parity with the Qt version: text rendering and font selection remain firmware-provided; per-distro EFI logo loading, custom font rasterization, mouse/touch, timeout/default-entry policy, Secure Boot signing, and non-x86_64 EFI targets are not yet implemented. The EFI build is therefore a native boot-menu implementation with GOP graphics, not a finished production boot manager. Firmware and hardware testing is still required; CI compilation alone does not establish that every firmware implementation will successfully launch every boot option.
 
 ### Linux windowed build
 
@@ -65,7 +67,13 @@ sudo cmake --install build/techboot
 techboot
 ```
 
-Run the windowed frontend as a normal user for UI and read-only discovery tests. Actions that write firmware variables or request power transitions may require elevated privileges and are clearly confirmed in the UI. For a safe first test, use **Startup check** and **Advanced startup** without selecting a boot target. A VM is preferable for initial UI and command-path testing.
+Run the windowed frontend as a normal user for UI and read-only discovery tests. Actions that write firmware variables or request power transitions may require elevated privileges and are clearly confirmed in the UI. For a completely safe UI walkthrough on any Linux desktop (including systems booted in legacy mode or without efibootmgr), launch the built-in simulated entries:
+
+```sh
+build/techboot/techboot --demo
+```
+
+Demo mode supplies sample tOS, Fedora, Windows, Ubuntu, and USB recovery entries. Selecting one only displays a simulation notice; it never writes BootNext, reboots, or powers off. The Power menu is also disabled. For a real system, use **Startup check** and **Advanced startup** without selecting a boot target first. A VM is preferable for initial UI and command-path testing.
 
 ### Native UEFI build
 
