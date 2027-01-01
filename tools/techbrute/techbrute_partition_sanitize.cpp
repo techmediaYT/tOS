@@ -84,7 +84,7 @@ int sanitize_partition(const std::string& path,int argc,char** argv){
            <<"WARNING: SYSTEM PARTITION SANITIZATION\n"
            <<"This partition belongs to the drive hosting the running operating system. Sanitizing it\n"
            <<"can permanently destroy system data, immediately crash or freeze the OS, and make the\n"
-           <<"system unbootable. This operation is irreversible.\n";
+           <<"system unbootable. This operation is irreversible.\n"\n           <<"\nTHIS IS THE FOLLOWING CONSEQUENCE OF THIS OPERATION:\n"\n           <<"  - The running operating system may crash or become unusable during sanitization.\n"\n           <<"  - The target system partition and data stored on it may be permanently destroyed.\n"\n           <<"  - techBrute and its supporting runtime files may become inaccessible.\n"\n           <<"  - Drive communication or completion verification may be lost.\n"\n           <<"  - The system may become unbootable.\n";
   if(bruteOnTarget)std::cerr<<"CRITICAL: techBrute itself is running from this drive. Erasing a partition\n"
                               <<"that contains the running program or its supporting files may corrupt\n"
                               <<"the whole disk, not merely interrupt techBrute.\n";
