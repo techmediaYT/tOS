@@ -8,7 +8,7 @@ if [[ $EUID -ne 0 ]]; then
   echo "Run this test as root (CI invokes it with sudo)." >&2
   exit 2
 fi
-binary=\${1:?usage: techbrute_sanitize_fake_root_test.sh /path/to/techbrute}
+binary=${1:?usage: techbrute_sanitize_fake_root_test.sh /path/to/techbrute}
 binary=$(readlink -f "$binary")
 tmp=$(mktemp -d)
 loopdev=""
@@ -48,7 +48,7 @@ SH
 cat >"$tmp/fakebin/hdparm" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$TECHBRUTE_TEST_LOG"
-if [[ "\${1:-}" == "-I" ]]; then
+if [[ "${1:-}" == "-I" ]]; then
   cat <<'CAPS'
           Commands/features:
              Sanitize Device feature set
