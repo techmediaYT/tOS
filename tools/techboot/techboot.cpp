@@ -376,14 +376,17 @@ static QString cacheExternalDistroLogo(const BootEntry &entry) {
             QStringLiteral("/usr/share/techBoot/logos"),
             QStringLiteral("/usr/local/share/techBoot/logos"),
             QStringLiteral("/usr/share/pixmaps"),
+            QStringLiteral("/usr/share/icons/hicolor/scalable/apps"),
+            QStringLiteral("/usr/share/icons/hicolor/512x512/apps"),
             QStringLiteral("/usr/share/icons/hicolor/256x256/apps"),
             QStringLiteral("/usr/share/icons/hicolor/128x128/apps"),
             QStringLiteral("/usr/share/icons/hicolor/64x64/apps"),
             QStringLiteral("/usr/share/icons/hicolor/48x48/apps"),
             QStringLiteral("/usr/share/icons/hicolor/32x32/apps")
         };
-        const QStringList suffixes = {QStringLiteral(".png"), QStringLiteral(".webp"),
-                                       QStringLiteral(".jpg"), QStringLiteral(".jpeg")};
+        const QStringList suffixes = {QStringLiteral(".svg"), QStringLiteral(".png"),
+                                       QStringLiteral(".webp"), QStringLiteral(".jpg"),
+                                       QStringLiteral(".jpeg")};
         for (const QString &id : ids) {
             for (const QString &stem : logoFileStems(id)) {
                 for (const QString &root : roots) {
