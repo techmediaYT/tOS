@@ -12,7 +12,7 @@ This repository contains the tOS project entry point and recovery tooling.
 Dependencies on Debian/Ubuntu:
 
 ```sh
-sudo apt install build-essential cmake coreutils util-linux smartmontools gddrescue testdisk sleuthkit
+sudo apt install build-essential cmake libpam0g-dev coreutils util-linux smartmontools gddrescue testdisk sleuthkit
 # Optional: Qt 6 GUI with compositor-owned techBlur on Wayland
 sudo apt install qt6-base-dev qt6-wayland-dev qt6-wayland-private-dev qt6-base-private-dev
 # Optional: native Wayland techBlur integration and Qt private platform interface

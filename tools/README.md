@@ -9,7 +9,7 @@ The native executable is in [techbrute/](techbrute/). It is built with CMake and
 Debian/Ubuntu:
 
 ```sh
-sudo apt install build-essential cmake coreutils util-linux smartmontools gddrescue testdisk sleuthkit
+sudo apt install build-essential cmake libpam0g-dev coreutils util-linux smartmontools gddrescue testdisk sleuthkit
 # Optional: Qt 6 GUI with compositor-owned techBlur on Wayland
 sudo apt install qt6-base-dev qt6-wayland-dev qt6-wayland-private-dev qt6-base-private-dev
 # Optional: native Wayland techBlur integration and Qt private platform interface
@@ -26,6 +26,8 @@ sudo techBrute scan
 sudo techBrute scan /dev/sda
 sudo techBrute recover
 sudo techBrute recover /dev/sda
+# Optional extreme-risk override (phrase + invoking-user PAM password + root PAM password if separate)
+sudo techBrute recover /dev/sda /recovery --assume-risk
 sudo techBrute -g
 ```
 
@@ -122,3 +124,7 @@ Image partition discovery:
 techbrute partition-map /recovery/path/disk.img /recovery/path/Reports/ImagePartitionMap.txt
 ```
 This reads the image with Sleuth Kit `mmls`, reports detected partition start/end sectors, and preserves raw `mmls` output when requested. It does not modify the source image.
+
+### Extreme-risk override (`--assume-risk`)
+
+The override requires the exact phrase `I understand the risks of this operation`, PAM authentication for the invoking OS account, and a second PAM authentication for root when the invoking account is not root. A locked root account or unavailable root password fails closed. Passwords are read through a private process input channel in the GUI, verified by PAM, and never written to logs or configuration. The override relaxes source-mounted, destination SMART-health, insufficient-capacity, and failing-source SMART retry stops. The same-physical-device source/destination prohibition remains absolute. Independent techPortBroker hardware authorization and the tPD/port-control security boundary are not bypassed.
