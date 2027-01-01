@@ -19,9 +19,9 @@
 #include <fcntl.h>
 #include <thread>
 #include <chrono>
-#include <cstdlib>\n#include <cstdlib>
+#include <cstdlib>
+#include <fstream>
 
-namespace fs = std::filesystem;
 static constexpr const char* kSocket="/run/techbrute/techportbroker.sock";
 static constexpr const char* kConfig="/etc/techpowerdetector.conf";
 static volatile sig_atomic_t running=1;
