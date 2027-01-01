@@ -46,6 +46,11 @@ jobs:
           sh tools/techbrute/tests/techdesv-test.sh build/techbrute/techbrute
           sh tools/techbrute/tests/ptemp-copy-test.sh build/techbrute/techbrute-ptemp-copy
 
+      - name: Check sanitize executor-loss safety contract
+        run: |
+          python3 tools/techbrute/tests/techbrute_sanitize_contract_test.py
+          python3 -m py_compile tools/techbrute/tests/techbrute_sanitize_contract_test.py
+
       - name: Smoke-test detector fail-closed configuration
         run: |
           build/techbrute/techpowerdetector --help
