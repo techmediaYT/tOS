@@ -57,6 +57,7 @@ bool safeRegular(const QString &path) {
 }
 
 QString readValue(const QString &path, const QString &key) {
+    if (path.isEmpty() || key.isEmpty()) return {};
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return {};
     while (!file.atEnd()) {
