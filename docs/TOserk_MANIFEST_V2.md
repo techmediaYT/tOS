@@ -1,0 +1,51 @@
+# tOSERK integrity manifest format 2
+
+Format 2 adds a closed-world inventory to the signed manifest. The scanner verifies every listed file and enumerates every protected inventory root. Any unlisted file, symlink, special file, unreadable subtree, invalid path, or missing inventory root is a critical failure.
+
+The manifest itself and detached signature must be stored outside the protected inventory roots to avoid self-reference. The trust public key must be provisioned by the independently trusted tOSERK image, not loaded from the candidate installation.
+
+## Example
+
+```json
+{
+  "format": 2,
+  "inventory_roots": [
+    "usr/bin",
+    "usr/lib/tos/core"
+  ],
+  "mutable_paths": [
+    "usr/lib/tos/core/runtime-state.json"
+  ],
+  "files": [
+    {
+      "path": "usr/bin/techconfig",
+      "sha256": "REPLACE_WITH_64_LOWERCASE_HEX_CHARACTERS",
+      "critical": true
+    },
+    {
+      "path": "usr/lib/tos/core/boot-policy.conf",
+      "sha256": "REPLACE_WITH_64_LOWERCASE_HEX_CHARACTERS",
+      "critical": true
+    }
+  ]
+}
+```
+
+The example hashes are placeholders and must be replaced with actual SHA-256 digests before signing. The example is not a production manifest.
+
+## Rules
+
+- The entire JSON document is covered by the detached signature. Sign the exact bytes that will be distributed.
+- `inventory_roots` is a non-empty list of canonical relative POSIX directory paths. Roots must exist and must not overlap.
+- Every `files[].path` must be a canonical relative POSIX path located inside exactly one inventory root.
+- Every protected regular file must appear in `files` or in `mutable_paths`.
+- `mutable_paths` contains exact file paths, not directory prefixes. Mutable files are inventoried for presence/type safety but are not hash-verified; use this only for narrowly scoped runtime state.
+- Symlinks and non-regular files inside inventory roots are rejected, including symlinked directories.
+- Missing inventory roots and directory enumeration errors are critical failures.
+- Paths containing `..`, `.`, empty components, backslashes, absolute prefixes, or repeated separators are invalid.
+- Format 1 remains parseable for transition, but the scanner reports it as **degraded** because it cannot detect unexpected files.
+- A healthy result means only that the supplied format 2 manifest and its declared inventory passed. It is not a malware-free guarantee and must not alone authorize destructive repair or network unlock.
+
+## Signing
+
+The release pipeline must generate the manifest from a controlled build output, review the inventory and mutable-path allowlist, sign it using a release private key held outside the repository/build artifact, and distribute the detached signature. The corresponding public key must be embedded in the independently verified tOSERK image. Do not put private signing keys in this repository or in the installed target system.
