@@ -104,21 +104,21 @@ void post_sanitize_disconnect(const fs::path& dev,const std::string& transport){
  if(transport=="usb"){
   const std::string port=usb_port_for(dev);
   if(port.empty()){
-   std::cerr<<"POST-SANITIZE: USB port topology could not be verified. Use the operating system safe-removal procedure before unplugging.\\n";
+   std::cerr<<"POST-SANITIZE: USB port topology could not be verified. Use the operating system safe-removal procedure before unplugging.\n";
    return;
   }
-  std::cout<<"Sanitize is verified complete. Requesting USB port power-off through techPortBroker (port "<<port<<")...\\n";
+  std::cout<<"Sanitize is verified complete. Requesting USB port power-off through techPortBroker (port "<<port<<")...\n";
   const std::string response=broker_disable(port);
-  std::cout<<"techPortBroker: "<<response<<"\\n";
+  std::cout<<"techPortBroker: "<<response<<"\n";
   if(response.rfind("ACK PORT_POWER_DISABLED_AND_VERIFIED",0)!=0&&response.rfind("ACK PORT_ALREADY_DISABLED",0)!=0)
-   std::cerr<<"WARNING: USB power-off was not verified. Do not unplug until the OS reports the drive safely removable.\\n";
+   std::cerr<<"WARNING: USB power-off was not verified. Do not unplug until the OS reports the drive safely removable.\n";
   return;
  }
  if(transport=="sata"||transport=="ata"||transport=="nvme"||transport=="sas"||transport=="scsi"){
-  std::cerr<<"\\nPHYSICAL DRIVE ACCESS REQUIRED\\n"
-           <<"Sanitization is verified complete, but this drive is connected internally via "<<transport<<".\\n"
-           <<"Shut the computer down completely before opening the computer/enclosure and disconnecting the drive.\\n"
-           <<"Do not disconnect internal power or data connections while the computer is running.\\n";
+  std::cerr<<"\nPHYSICAL DRIVE ACCESS REQUIRED\n"
+           <<"Sanitization is verified complete, but this drive is connected internally via "<<transport<<".\n"
+           <<"Shut the computer down completely before opening the computer/enclosure and disconnecting the drive.\n"
+           <<"Do not disconnect internal power or data connections while the computer is running.\n";
  }
 }
 }
