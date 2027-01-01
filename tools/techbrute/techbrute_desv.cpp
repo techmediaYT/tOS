@@ -184,3 +184,17 @@ int techbrute_desv_assess(int argc,char** argv) {
         return 2;
     }
 }
+
+int techbrute_desv_auto_assess(const std::string& disk, const std::string& treRoot) {
+    std::cout << "\n[AUTOMATIC EMERGENCY] techDESV activated: techBrute is running from the system drive being sanitized.\n";
+    if (treRoot.empty() || !fs::is_directory(treRoot)) {
+        std::cerr << "techDESV: INTERNAL tRE MOUNT NOT FOUND at " << (treRoot.empty() ? "(not configured)" : treRoot)
+                  << ". /ptemp capacity cannot be assessed; no disk writes will be attempted.\n";
+        return 2;
+    }
+    std::string a0="techBrute", a1="desv-assess", a2="--disk", a3=disk, a4="--tre-root", a5=treRoot;
+    char* args[]={a0.data(),a1.data(),a2.data(),a3.data(),a4.data(),a5.data(),nullptr};
+    const int rc=techbrute_desv_assess(6,args);
+    std::cout << "techDESV automatic assessment exit_code=" << rc << " (read-only; no write authorization).\n";
+    return rc;
+}
