@@ -1358,7 +1358,7 @@ static int ptemp_plan(int argc,char** argv) {
         const double retry=tries*attempt, total=setup+copy+verify+retry+handoff+margin+lead;
         const double trigger=erase-total/rate;
         std::cout<<std::fixed<<std::setprecision(2)
-                 <<"PTEMP PLAN (INTERNAL tRE COPY)\\nsource=internal_tRE\\ndestination=/ptemp\\n"
+                 <<"PTEMP PLAN (INTERNAL tRE COPY)\\nsource=internal_tRE\\ndestination=/ptemp\\nerk_copy=NOT_REQUIRED_EXTERNAL\\nmigration_scope=COMPLETE_tRE_FILESYSTEM_TREE_ONLY\\n"
                  <<"tre_filesystem_capacity_bytes="<<treBytes<<"\\nptemp_target_capacity_bytes="<<targetBytes<<"\\nptemp_capacity_overhead_bytes="<<(targetBytes-treBytes)<<"\\n"\n                 <<"sizing_rule=TRE_CAPACITY_PLUS_MAX_5_PERCENT_OR_64_MIB_ROUNDED_UP_TO_16_MIB\\n"\n                 <<"attempts=15\\nattempt_budget_seconds="<<retry<<"\\n"
                  <<"setup_seconds="<<setup<<"\\ncopy_seconds="<<copy<<"\\n"
                  <<"verification_seconds="<<verify<<"\\nhandoff_seconds="<<handoff<<"\\n"
@@ -1366,7 +1366,7 @@ static int ptemp_plan(int argc,char** argv) {
                  <<"total_required_seconds="<<total<<"\\nsanitize_rate_seconds_per_percent="<<rate
                  <<"\\nestimated_trigger_percent="<<trigger<<"\\n";
         if(trigger<0) { std::cout<<"result=INSUFFICIENT_ESTIMATED_WINDOW\\naction=DO_NOT_ATTEMPT\\n"; return 2; }
-        std::cout<<"result=TIMING_WINDOW_CALCULATED_NOT_VERIFIED\\n";
+        std::cout<<"result=TIMING_WINDOW_CALCULATED_NOT_VERIFIED\\naction=NO_COPY_OR_HANDOFF_PERFORMED_BY_PLANNER\\n";
         return 0;
     } catch(const std::exception& e) { std::cerr<<"techBrute ptemp-plan: "<<e.what()<<"\\n"; return 2; }
 }
