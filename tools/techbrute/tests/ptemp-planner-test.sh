@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
-bin="\${1:?usage: ptemp-planner-test.sh /path/to/techbrute-ptemp-plan}"
+bin="$1"
+[ -n "$bin" ] || { echo "usage: ptemp-planner-test.sh /path/to/techbrute-ptemp-plan" >&2; exit 2; }
 out="$("$bin" --erase-at-percent 80 --seconds-per-percent 10 --setup-seconds 10 --copy-seconds 20 --verify-seconds 5 --attempt-seconds 2 --handoff-seconds 5)"
 printf '%s\n' "$out" | grep -q 'attempts=15'
 printf '%s\n' "$out" | grep -q 'total_required_seconds=115.00'
