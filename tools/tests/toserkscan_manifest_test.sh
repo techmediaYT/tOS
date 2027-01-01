@@ -74,6 +74,18 @@ ln -s "$tmp/outside-inventory" "$root/usr/bin/unexpected-directory"
            any(.integrity_checks[]; .name == "closed_world_inventory" and .status == "critical")' >/dev/null
 rm "$root/usr/bin/unexpected-directory"
 
+# A correctly signed but unsupported manifest version is still untrusted.
+cp "$root/usr/lib/tos/integrity.manifest.json" "$tmp/manifest-v2.json"
+cp "$root/usr/lib/tos/integrity.manifest.sig" "$tmp/manifest-v2.sig"
+jq '.format = 3' "$tmp/manifest-v2.json" > "$root/usr/lib/tos/integrity.manifest.json"
+openssl dgst -sha256 -sign "$keys/release-private.pem" \
+  -out "$root/usr/lib/tos/integrity.manifest.sig" "$root/usr/lib/tos/integrity.manifest.json"
+"$scanner" --identify-root "$root" --public-key "$keys/release-public.pem" --json \
+  | jq -e '.integrity_status == "critical" and
+           any(.integrity_checks[]; .name == "manifest_format" and .status == "critical")' >/dev/null
+cp "$tmp/manifest-v2.json" "$root/usr/lib/tos/integrity.manifest.json"
+cp "$tmp/manifest-v2.sig" "$root/usr/lib/tos/integrity.manifest.sig"
+
 # An unexpected symlink must prevent manifest creation.
 ln -s /etc/passwd "$root/usr/bin/unexpected-link"
 if bash "$repo_root/tools/toserkscan-manifest" \
