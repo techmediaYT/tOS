@@ -7,50 +7,85 @@ This repository contains the tOS project entry point and recovery tooling.
 - [tOSERK scanner prototype](tools/toserkscan.py) — read-only signed-manifest assessment. It remains a prototype and is not yet a production trust system.
 - [techBrute native C++ utility](tools/techbrute/) — block-device inventory, SMART diagnostics, resumable raw imaging, partition/filesystem inspection, structure-aware filesystem recovery, signature-based carving, and an initial Qt 6 graphical workspace. No Python runtime is used by techBrute.
 
-## Build techBrute
+## Full setup (Debian / Ubuntu)
 
-Dependencies on Debian/Ubuntu:
+Run this from the repository root on a supported Debian/Ubuntu system. The commands install build and recovery dependencies, build and install techBrute, and optionally configure the Qt GUI and electrical-monitoring services. The tPD configuration section is optional and must only be enabled after replacing the example sensor paths and thresholds with values calibrated for the actual hardware.
 
-```sh
-sudo apt install build-essential cmake libpam0g-dev coreutils util-linux smartmontools gddrescue testdisk sleuthkit hdparm sg3-utils
-# Optional: NVMe controller-native sanitize support
-sudo apt install nvme-cli
-# Optional: Qt 6 GUI with compositor-owned techBlur on Wayland
-sudo apt install qt6-base-dev qt6-wayland-dev qt6-wayland-private-dev qt6-base-private-dev
-# Optional: native Wayland techBlur integration and Qt private platform interface
-sudo apt install qt6-wayland-dev qt6-base-private-dev
-cmake -S tools/techbrute -B build/techbrute -DCMAKE_BUILD_TYPE=Release
+```bash
+# 1. Install required build and recovery dependencies
+sudo apt update
+sudo apt install -y \
+  git build-essential cmake pkg-config \
+  libpam0g-dev coreutils util-linux smartmontools \
+  gddrescue testdisk sleuthkit hdparm sg3-utils
+
+# 2. Optional: NVMe controller-native sanitize support
+sudo apt install -y nvme-cli
+
+# 3. Optional: Qt 6 graphical workspace and Wayland/techBlur integration
+sudo apt install -y \
+  qt6-base-dev qt6-wayland-dev qt6-wayland-private-dev \
+  qt6-base-private-dev
+
+# 4. Configure, build, and install techBrute
+cmake -S tools/techbrute -B build/techbrute \
+  -DCMAKE_BUILD_TYPE=Release
 cmake --build build/techbrute --parallel
 sudo cmake --install build/techbrute
 
-# Configure techPowerDetector ONLY when the board exposes calibrated per-port sensors.
-sudo install -Dm644 /usr/local/etc/techpowerdetector.conf.example /etc/techpowerdetector.conf
+# 5. Optional: configure techPowerDetector and techPortBroker
+# Only do this when the board exposes calibrated per-port sensors.
+sudo install -Dm644 \
+  /usr/local/etc/techpowerdetector.conf.example \
+  /etc/techpowerdetector.conf
 sudoedit /etc/techpowerdetector.conf
+# Replace every example sysfs path and threshold with hardware-verified values.
+# Do not enable the services with the example configuration unchanged.
 sudo systemd-sysusers /usr/local/lib/sysusers.d/techpowerdetector.sysusers
 sudo systemctl daemon-reload
 sudo systemctl enable --now techportbroker.service
 sudo systemctl enable --now techpowerdetector.service
 
-# Launch the graphical workspace (when Qt 6 Widgets is installed)
+# 6. Verify the installation
+techBrute --help
+techpowerdetector-discover --json
+
+# 7. Optional: launch the Qt graphical workspace
 sudo techBrute -g
 ```
 
-Commands:
+## Commands
 
-```sh
-techbrute inventory
-sudo techBrute sanitize /dev/sdX --method auto --dry-run\nsudo techBrute sanitize /dev/sdX1 --method secure-discard --dry-run  # partition only
-# Review the target and method, then run with --execute for the typed serial confirmation
-techbrute health /dev/sdX
-techbrute device-state /dev/sdX [expected-VID:PID]
-sudo techbrute port-request 1-2 STATUS
-sudo techbrute rescue-image /dev/sdX /path/on/a/different-drive/disk.img
-techbrute inspect-image /path/disk.img
-sudo techbrute filesystem-info /path/disk.img
-sudo techbrute filesystem-info /path/disk.img PARTITION_START_SECTOR
-sudo techbrute structure-rescue /path/disk.img /mnt/healthy-empty-drive/recovered deleted PARTITION_START_SECTOR
-sudo techbrute deep-rescue /path/disk.img /mnt/healthy-empty-drive/carved
+```bash
+# Device inventory and health
+techBrute inventory
+techBrute health /dev/sdX
+techBrute device-state /dev/sdX [expected-VID:PID]
+
+# Whole-drive sanitize: preview first; --execute is destructive
+sudo techBrute sanitize /dev/sdX --method auto --dry-run
+sudo techBrute sanitize /dev/sdX --method auto --execute
+
+# Partition secure-discard: preview first; --execute is destructive
+sudo techBrute sanitize /dev/sdX1 --method secure-discard --dry-run
+sudo techBrute sanitize /dev/sdX1 --method secure-discard --execute
+
+# Port broker status (physical actions remain hardware/backend dependent)
+sudo techBrute port-request 1-2 STATUS
+
+# Image a failing source disk to a different physical disk
+sudo techBrute rescue-image /dev/sdX /path/on/a/different-drive/disk.img
+techBrute inspect-image /path/disk.img
+sudo techBrute filesystem-info /path/disk.img
+sudo techBrute filesystem-info /path/disk.img PARTITION_START_SECTOR
+
+# Recover files into an empty destination on a different physical disk
+sudo techBrute structure-rescue /path/disk.img /mnt/healthy-empty-drive/recovered deleted PARTITION_START_SECTOR
+sudo techBrute deep-rescue /path/disk.img /mnt/healthy-empty-drive/carved
 ```
+
+
+
 
 ### Electrical fault monitoring — techPowerDetector
 
