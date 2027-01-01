@@ -27,22 +27,22 @@ if(TECHBOOT_BUILD_UEFI)
         REQUIRED)
     find_program(TECHBOOT_OBJCOPY NAMES objcopy llvm-objcopy REQUIRED)
 
-    get_filename_component(GNU_EFI_LIBRARY_DIR ${GNU_EFI_LIBRARY} DIRECTORY)
     set(UEFI_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/techboot_uefi.o)
     set(UEFI_ELF ${CMAKE_CURRENT_BINARY_DIR}/techboot_uefi.so)
     set(UEFI_IMAGE ${CMAKE_CURRENT_BINARY_DIR}/techBoot.efi)
 
     add_custom_command(
         OUTPUT ${UEFI_IMAGE}
-        COMMAND ${CMAKE_C_COMPILER} -I${GNU_EFI_INCLUDE_DIR}
+        COMMAND ${CMAKE_C_COMPILER}
+            -I${GNU_EFI_INCLUDE_DIR} -I${GNU_EFI_INCLUDE_DIR}/x86_64
             -fpic -fshort-wchar -mno-red-zone -fno-stack-protector
             -fno-strict-aliasing -DEFI_FUNCTION_WRAPPER
             -Wall -Wextra -Wno-unused-parameter
             -c ${CMAKE_CURRENT_SOURCE_DIR}/uefi/techboot_uefi.c -o ${UEFI_OBJECT}
-        COMMAND ${CMAKE_C_COMPILER} -nostdlib -znocombreloc
-            -T ${GNU_EFI_LINKER_SCRIPT} -shared -Bsymbolic
+        COMMAND ${CMAKE_C_COMPILER} -nostdlib -shared
+            -Wl,-znocombreloc -Wl,-T,${GNU_EFI_LINKER_SCRIPT} -Wl,-Bsymbolic
             ${GNU_EFI_CRT0} ${UEFI_OBJECT}
-            -L${GNU_EFI_LIBRARY_DIR} -lefi -lgnuefi -o ${UEFI_ELF}
+            ${GNU_EFI_LIBRARY} ${GNU_EFI_GNUEFI_LIBRARY} -o ${UEFI_ELF}
         COMMAND ${TECHBOOT_OBJCOPY}
             -j .text -j .sdata -j .data -j .dynamic -j .dynsym
             -j .rel -j .rela -j .reloc
