@@ -81,6 +81,10 @@ outside_root "$public_key" || { echo "Public key must be outside candidate root"
 outside_root "$output" || { echo "Manifest output must be outside candidate root" >&2; exit 2; }
 outside_root "$signature" || { echo "Signature output must be outside candidate root" >&2; exit 2; }
 
+[[ ! -e "$output" && ! -L "$output" && ! -e "$signature" && ! -L "$signature" ]] || {
+  echo "Refusing to overwrite an existing manifest or signature" >&2
+  exit 2
+}
 tmpdir="$(mktemp -d "$output_dir/.toserkscan.XXXXXXXX")"
 cleanup() { rm -rf -- "$tmpdir"; }
 trap cleanup EXIT
@@ -180,7 +184,7 @@ done
 
 (("${#files_json}" > 2)) || { echo "Protected inventory contains no hashable files" >&2; exit 2; }
 for rel in "${critical_paths[@]}"; do
-  [[ -n "$(jq -r --arg path "$rel" '[.[] | select(.path == $path)] | length' <<< "$files_json")" ]] || {
+  [[ "$(jq -r --arg path "$rel" '[.[] | select(.path == $path)] | length' <<< "$files_json")" -eq 1 ]] || {
     echo "Critical path is missing or mutable: $rel" >&2; exit 2;
   }
 done
@@ -195,8 +199,9 @@ jq -S -n --argjson roots "$roots_json" --argjson critical "$critical_json" \
 
 openssl dgst -sha256 -sign "$private_key" -out "$tmpdir/manifest.sig" "$tmpdir/manifest.json"
 openssl dgst -sha256 -verify "$public_key" -signature "$tmpdir/manifest.sig" "$tmpdir/manifest.json" >/dev/null
-install -m 0644 "$tmpdir/manifest.json" "$output"
-install -m 0644 "$tmpdir/manifest.sig" "$signature"
+chmod 0644 "$tmpdir/manifest.json" "$tmpdir/manifest.sig"
+mv -T -- "$tmpdir/manifest.json" "$output"
+mv -T -- "$tmpdir/manifest.sig" "$signature"
 echo "Created signed format-2 manifest: $output"
 echo "Created detached signature: $signature"
 echo "Protected roots: ${inventory_roots[*]}"
