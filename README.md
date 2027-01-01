@@ -4,7 +4,7 @@ This repository contains the tOS project entry point and recovery tooling.
 
 ## Current implementation
 
-- [tOSERK scanner prototype](tools/toserkscan.py) — read-only signed-manifest assessment; it rejects symlinked trust paths and non-canonical manifest paths. It is not a production trust system.
+- [tOSERK scanner prototype](tools/toserkscan.py) — read-only signed-manifest assessment of supplied roots or already-mounted filesystems (`--discover-mounted`); no automatic mounting or repair. It rejects unsafe manifest paths and protected-tree anomalies. It is not a production trust system.
 - [Recovery implementation status](docs/RECOVERY_IMPLEMENTATION_STATUS.md) — audited implemented, missing, and unverified recovery components.
 - [tOSERK manifest format 2](docs/TOserk_MANIFEST_V2.md) — closed-world signed inventory rules and transition behavior.
 - [Signed manifest generator](tools/toserkscan-manifest) — Bash release tool that creates and signs format-2 inventories without copying the private key.
