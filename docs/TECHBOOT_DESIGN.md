@@ -44,9 +44,9 @@ The entries above are examples from the sketch, not fixed menu entries. techBoot
 
 ## Prototype implemented
 
-`tools/techboot/` now contains a native C++17 / Qt 6 Widgets running-system prototype. It reads firmware entries with `efibootmgr -v`, renders per-OS marks for tOS, Windows Boot Manager and Fedora (with a neutral unknown fallback), shows UEFI entry IDs and available device-path details, and can request a one-time `BootNext` selection followed by reboot. It includes read-only startup-check reporting, an Advanced startup placeholder, and explicit restart/shutdown controls. A GitHub Actions workflow builds the prototype.
+`tools/techboot/` now contains a native C++17 / Qt 6 Widgets running-system prototype. It reads firmware entries with `efibootmgr -v`, renders per-OS marks for tOS, Windows Boot Manager and Fedora (with a neutral unknown fallback), shows UEFI entry IDs and available device-path details, and can request a one-time `BootNext` selection followed by reboot. It includes read-only startup-check reporting, an Advanced startup dialog that filters registered recovery-like UEFI entries and exposes firmware setup, an explicit selected-entry boot action, and a Power menu limited to Restart and Shut down (plus Cancel). Firmware setup and recovery are deliberately not mixed into Power. A GitHub Actions workflow builds the prototype.
 
-The prototype runs inside an already booted Linux session; it is not the pre-OS techBoot EFI application shown in the ultimate architecture. It does not yet discover every distro by mounting disks, verify EFI loader signatures, enumerate external ERK devices, register internal tRE, or provide a firmware-level fallback. The logos are currently vector-drawn identity marks, not official vendor artwork packages.
+The prototype runs inside an already booted Linux session; it is not the pre-OS techBoot EFI application shown in the ultimate architecture. Recovery filtering currently relies on labels in registered UEFI entries; it does not yet independently discover external ERK media, verify EFI loader signatures, register internal tRE, or provide a firmware-level fallback. The selected-entry action is explicit and one-time, while ordinary entry discovery remains read-only. The logos are currently vector-drawn identity marks, not official vendor artwork packages.
 
 ## Not implemented yet
 
