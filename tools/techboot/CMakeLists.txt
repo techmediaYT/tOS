@@ -5,13 +5,14 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Linux windowed test frontend. This remains the default build and does not
-# require the UEFI toolchain.
-find_package(Qt6 6.2 REQUIRED COMPONENTS Widgets)
-add_executable(techboot techboot.cpp)
-target_link_libraries(techboot PRIVATE Qt6::Widgets)
-target_compile_options(techboot PRIVATE -Wall -Wextra -Wpedantic)
-install(TARGETS techboot RUNTIME DESTINATION bin)
+option(TECHBOOT_BUILD_LINUX "Build the Qt windowed Linux frontend" ON)
+if(TECHBOOT_BUILD_LINUX)
+    find_package(Qt6 6.2 REQUIRED COMPONENTS Widgets)
+    add_executable(techboot techboot.cpp)
+    target_link_libraries(techboot PRIVATE Qt6::Widgets)
+    target_compile_options(techboot PRIVATE -Wall -Wextra -Wpedantic)
+    install(TARGETS techboot RUNTIME DESTINATION bin)
+endif()
 
 option(TECHBOOT_BUILD_UEFI "Build the native x86_64 UEFI application (GNU-EFI required)" OFF)
 if(TECHBOOT_BUILD_UEFI)
@@ -54,4 +55,8 @@ if(TECHBOOT_BUILD_UEFI)
     add_custom_target(techboot_uefi ALL DEPENDS ${UEFI_IMAGE})
     install(FILES ${UEFI_IMAGE} DESTINATION share/techBoot/EFI/BOOT
         RENAME BOOTX64.EFI)
+endif()
+
+if(NOT TECHBOOT_BUILD_LINUX AND NOT TECHBOOT_BUILD_UEFI)
+    message(FATAL_ERROR "Enable at least one techBoot frontend.")
 endif()
