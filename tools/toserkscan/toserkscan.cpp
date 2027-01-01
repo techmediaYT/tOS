@@ -201,8 +201,13 @@ bool walkInventoryDirectory(int directoryFd, const QString &prefix,
     if (duplicate < 0) { *valid = false; return false; }
     DIR *stream = ::fdopendir(duplicate);
     if (!stream) { ::close(duplicate); *valid = false; return false; }
-    errno = 0;
-    while (dirent *entry = ::readdir(stream)) {
+    for (;;) {
+        errno = 0;
+        dirent *entry = ::readdir(stream);
+        if (!entry) {
+            if (errno != 0) *valid = false;
+            break;
+        }
         const QByteArray rawName(entry->d_name);
         if (rawName == "." || rawName == "..") continue;
         const QString name = QString::fromUtf8(rawName);
@@ -247,9 +252,7 @@ bool walkInventoryDirectory(int directoryFd, const QString &prefix,
         } else {
             *valid = false;
         }
-        errno = 0;
     }
-    if (errno != 0) *valid = false;
     ::closedir(stream);
     return *valid;
 }
