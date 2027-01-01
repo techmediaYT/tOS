@@ -25,6 +25,7 @@
 #include <stdexcept>
 #include <string>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/types.h>
 #include <sys/sysmacros.h>
 #include <sys/wait.h>
@@ -1326,7 +1327,7 @@ static int ptemp_plan(int argc,char** argv) {
         for(int i=2;i<argc;i++) {
             std::string k=argv[i];
             if(k=="--help"||k=="-h") {
-                std::cout<<"techBrute ptemp-plan --erase-at-percent P --seconds-per-percent S --setup-seconds N --copy-seconds N --verify-seconds N --attempt-seconds N --handoff-seconds N\\n";
+                std::cout<<"techBrute ptemp-plan --tre-root /path/to/tRE --erase-at-percent P --seconds-per-percent S --setup-seconds N --copy-seconds N --verify-seconds N --attempt-seconds N --handoff-seconds N\\n";
                 return 0;
             }
             if(k.rfind("--",0)!=0||i+1>=argc) throw std::runtime_error("expected --option value");
@@ -1342,13 +1343,23 @@ static int ptemp_plan(int argc,char** argv) {
         const double setup=val("--setup-seconds"), copy=val("--copy-seconds");
         const double verify=val("--verify-seconds"), attempt=val("--attempt-seconds");
         const double handoff=val("--handoff-seconds");
+        auto rootIt=a.find("--tre-root");
+        if(rootIt==a.end()) throw std::runtime_error("missing --tre-root (mountpoint of the internal tRE filesystem)");
+        struct statvfs treFs{};
+        if(::statvfs(rootIt->second.c_str(),&treFs)!=0)
+            throw std::runtime_error("cannot determine tRE filesystem capacity");
+        const unsigned long long treBytes=static_cast<unsigned long long>(treFs.f_blocks)*treFs.f_frsize;
+        constexpr unsigned long long mib=1024ULL*1024ULL, granularity=16ULL*mib;
+        const unsigned long long reserve=std::max(64ULL*mib,treBytes/20ULL);
+        const unsigned long long rawTarget=treBytes+reserve;
+        const unsigned long long targetBytes=((rawTarget+granularity-1)/granularity)*granularity;
         if(erase>100||rate<=0) throw std::runtime_error("erase percentage must be <=100 and seconds-per-percent must be >0");
         constexpr double tries=15, margin=30, lead=15;
         const double retry=tries*attempt, total=setup+copy+verify+retry+handoff+margin+lead;
         const double trigger=erase-total/rate;
         std::cout<<std::fixed<<std::setprecision(2)
                  <<"PTEMP PLAN (INTERNAL tRE COPY)\\nsource=internal_tRE\\ndestination=/ptemp\\n"
-                 <<"attempts=15\\nattempt_budget_seconds="<<retry<<"\\n"
+                 <<"tre_filesystem_capacity_bytes="<<treBytes<<"\\nptemp_target_capacity_bytes="<<targetBytes<<"\\nptemp_capacity_overhead_bytes="<<(targetBytes-treBytes)<<"\\n"\n                 <<"sizing_rule=TRE_CAPACITY_PLUS_MAX_5_PERCENT_OR_64_MIB_ROUNDED_UP_TO_16_MIB\\n"\n                 <<"attempts=15\\nattempt_budget_seconds="<<retry<<"\\n"
                  <<"setup_seconds="<<setup<<"\\ncopy_seconds="<<copy<<"\\n"
                  <<"verification_seconds="<<verify<<"\\nhandoff_seconds="<<handoff<<"\\n"
                  <<"handoff_lead_seconds=15.00\\npreparation_margin_seconds=30.00\\n"
