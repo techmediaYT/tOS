@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <cerrno>
+#include <cstring>
 #include <chrono>
 #include <cctype>
 #include <filesystem>
@@ -9,6 +11,8 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -18,8 +22,23 @@ namespace {
 struct R{int rc;std::string out;};
 R run(std::vector<std::string> a){
  int p[2];if(pipe(p))throw std::runtime_error("pipe failed");pid_t c=fork();if(c<0)throw std::runtime_error("fork failed");
- if(!c){dup2(p[1],1);dup2(p[1],2);close(p[0]);close(p[1]);std::vector<char*>v;for(auto&s:a)v.push_back(s.data());v.push_back(nullptr);execvp(v[0],v.data());_exit(127);}
+ if(!c){dup2(p[1],1);dup2(p[1],2);close(p[0]);close(p[1]);std::vector<char*>v;for(auto&s:a)v.push_back(s.data());v.push_back(nullptr);execvp(v[0],v.data());int e=errno;dprintf(2,"%s: %s\n",a[0].c_str(),strerror(e));_exit(127);}
  close(p[1]);std::string o;char b[4096];ssize_t n;while((n=read(p[0],b,sizeof b))>0)o.append(b,(size_t)n);close(p[0]);int st=0;while(waitpid(c,&st,0)<0){}return{WIFEXITED(st)?WEXITSTATUS(st):128,o};
+}
+std::string failure_detail(const R& r,const std::string& tool){
+ std::string detail=r.out;
+ while(!detail.empty()&&(detail.back()=='\n'||detail.back()=='\r'))detail.pop_back();
+ if(detail.empty())detail=tool+" exited with status "+std::to_string(r.rc)+" without diagnostic output";
+ return detail;
+}
+std::runtime_error drive_lost(const std::string& cause){
+ return std::runtime_error("DRIVE COMMUNICATION LOST\n\nCause: "+cause+
+  "\n\nThe sanitize executor or drive communication path is unavailable.\n"
+  "Drive status polling has stopped.\n"
+  "The drive may still be sanitizing internally.\n"
+  "Sanitize completion: UNKNOWN.\n"
+  "No power-off, reset, re-enumeration, or sanitize retry will be attempted.\n"
+  "Do not retry blindly.");
 }
 std::string fld(const std::string&s,const std::string&k){auto p=s.find(k+"=\"");if(p==s.npos)return{};p+=k.size()+2;auto e=s.find('"',p);return e==s.npos?"":s.substr(p,e-p);}
 std::string low(std::string s){for(char&c:s)c=(char)std::tolower((unsigned char)c);return s;}
@@ -31,7 +50,9 @@ bool scsi_sanitize_supported(const std::string&d,int sa){
 void wait_nvme(const std::string&d){
  auto end=std::chrono::steady_clock::now()+std::chrono::hours(24);
  for(;;){auto r=run({"nvme","sanitize-log","-H",d});std::smatch m;
-  if(r.rc||!std::regex_search(r.out,m,std::regex(R"(Sanitize Status\s*\(SSTAT\)\s*:\s*0x([0-9a-fA-F]+))",std::regex::icase)))throw std::runtime_error("NVMe sanitize status unavailable: "+r.out);
+  if(r.rc)throw drive_lost(failure_detail(r,"nvme"));
+  if(!std::regex_search(r.out,m,std::regex(R"(Sanitize Status\s*\(SSTAT\)\s*:\s*0x([0-9a-fA-F]+))",std::regex::icase)))
+   throw drive_lost("nvme sanitize-log returned no recognizable SSTAT field: "+failure_detail(r,"nvme"));
   int s=std::stoi(m[1],nullptr,16);if((s&7)==1){std::cout<<"NVMe reports sanitize complete (SSTAT=0x"<<std::hex<<s<<std::dec<<").\n";return;}
   if((s&7)==3)throw std::runtime_error("NVMe reports sanitize failure");
   if(std::chrono::steady_clock::now()>end)throw std::runtime_error("NVMe sanitize timed out; device may still be sanitizing");
@@ -40,11 +61,64 @@ void wait_nvme(const std::string&d){
 }
 void wait_ata(const std::string&d){
  auto end=std::chrono::steady_clock::now()+std::chrono::hours(24);
- for(;;){auto r=run({"hdparm","--sanitize-status",d});auto s=low(r.out);if(r.rc)throw std::runtime_error("ATA sanitize status failed: "+r.out);
+ for(;;){auto r=run({"hdparm","--sanitize-status",d});auto s=low(r.out);if(r.rc)throw drive_lost(failure_detail(r,"hdparm"));
   if(s.find("last sanitize operation completed without error")!=s.npos){std::cout<<"ATA reports sanitize completed without error.\n";return;}
   if(s.find("sanitize operation failed")!=s.npos)throw std::runtime_error("ATA reports sanitize failure: "+r.out);
   if(std::chrono::steady_clock::now()>end)throw std::runtime_error("ATA sanitize timed out; device may still be sanitizing");
   std::cout<<"ATA sanitize in progress; checking again in 10 seconds.\n";std::this_thread::sleep_for(std::chrono::seconds(10));
+ }
+}
+// Resolve the USB downstream port from sysfs. The broker revalidates topology,
+// individual switching support and its independent sensor policy.
+std::string usb_port_for(const fs::path& dev){
+ std::error_code ec;
+ fs::path p=fs::canonical(fs::path("/sys/class/block")/dev.filename()/"device",ec);
+ if(ec)return{};
+ for(;!p.empty()&&p!=p.root_path();p=p.parent_path()){
+  if(fs::exists(p/"idVendor")&&fs::exists(p/"idProduct")){
+   const std::string port=p.filename().string();
+   if(std::regex_match(port,std::regex("[0-9]+-[0-9]+(\\.[0-9]+)*")))return port;
+   return{};
+  }
+ }
+ return{};
+}
+std::string broker_disable(const std::string& port){
+ int fd=socket(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0);
+ if(fd<0)return std::string("cannot create broker socket: ")+strerror(errno);
+ sockaddr_un addr{};addr.sun_family=AF_UNIX;
+ const char* socket_path="/run/techbrute/techportbroker.sock";
+ std::strncpy(addr.sun_path,socket_path,sizeof(addr.sun_path)-1);
+ if(connect(fd,reinterpret_cast<sockaddr*>(&addr),sizeof(addr))!=0){
+  std::string why=strerror(errno);close(fd);return "cannot connect to techPortBroker: "+why;
+ }
+ const std::string request="REQUEST "+port+" DISABLE_PORT";
+ if(send(fd,request.data(),request.size(),MSG_NOSIGNAL)!=static_cast<ssize_t>(request.size())){
+  std::string why=strerror(errno);close(fd);return "cannot send DISABLE_PORT request: "+why;
+ }
+ char response[1024]{};ssize_t n=recv(fd,response,sizeof(response)-1,0);close(fd);
+ if(n<=0)return "techPortBroker returned no response";
+ return std::string(response,static_cast<size_t>(n));
+}
+void post_sanitize_disconnect(const fs::path& dev,const std::string& transport){
+ if(transport=="usb"){
+  const std::string port=usb_port_for(dev);
+  if(port.empty()){
+   std::cerr<<"POST-SANITIZE: USB port topology could not be verified. Use the operating system safe-removal procedure before unplugging.\\n";
+   return;
+  }
+  std::cout<<"Sanitize is verified complete. Requesting USB port power-off through techPortBroker (port "<<port<<")...\\n";
+  const std::string response=broker_disable(port);
+  std::cout<<"techPortBroker: "<<response<<"\\n";
+  if(response.rfind("ACK PORT_POWER_DISABLED_AND_VERIFIED",0)!=0&&response.rfind("ACK PORT_ALREADY_DISABLED",0)!=0)
+   std::cerr<<"WARNING: USB power-off was not verified. Do not unplug until the OS reports the drive safely removable.\\n";
+  return;
+ }
+ if(transport=="sata"||transport=="ata"||transport=="nvme"||transport=="sas"||transport=="scsi"){
+  std::cerr<<"\\nPHYSICAL DRIVE ACCESS REQUIRED\\n"
+           <<"Sanitization is verified complete, but this drive is connected internally via "<<transport<<".\\n"
+           <<"Shut the computer down completely before opening the computer/enclosure and disconnecting the drive.\\n"
+           <<"Do not disconnect internal power or data connections while the computer is running.\\n";
  }
 }
 }
@@ -93,7 +167,14 @@ int sanitize(int argc,char**argv){
            <<"WARNING: SYSTEM DRIVE SANITIZATION\n"
            <<"This drive hosts the running operating system. Sanitizing it can permanently destroy the OS,\n"
            <<"immediately crash or freeze the system, destroy partitions and data, and make the system\n"
-           <<"unbootable. This operation is irreversible.\n"\n           <<"\nTHIS IS THE FOLLOWING CONSEQUENCE OF THIS OPERATION:\n"\n           <<"  - The running operating system may crash or become unusable during sanitization.\n"\n           <<"  - hdparm or nvme-cli and their supporting runtime files may become inaccessible.\n"\n           <<"  - Drive communication and sanitize-status polling may be lost.\n"\n           <<"  - The drive may continue its firmware operation, but completion may become UNKNOWN\n"\n           <<"    until communication is restored and the device status is checked.\n"\n           <<"  - The system may become unbootable and its data may be permanently destroyed.\n";
+           <<"unbootable. This operation is irreversible.\n"
+           <<"\nTHIS IS THE FOLLOWING CONSEQUENCE OF THIS OPERATION:\n"
+           <<"  - The running operating system may crash or become unusable during sanitization.\n"
+           <<"  - hdparm or nvme-cli and their supporting runtime files may become inaccessible.\n"
+           <<"  - Drive communication and sanitize-status polling may be lost.\n"
+           <<"  - The drive may continue its firmware operation, but completion may become UNKNOWN\n"
+           <<"    until communication is restored and the device status is checked.\n"
+           <<"  - The system may become unbootable and its data may be permanently destroyed.\n";
   if(bruteOnTarget)std::cerr<<"CRITICAL: techBrute itself is running from this drive. Erasing it while the\n"
                               <<"program and its supporting files are in use may corrupt the whole disk,\n"
                               <<"not merely interrupt techBrute.\n";
@@ -135,6 +216,8 @@ int sanitize(int argc,char**argv){
  if(tran=="nvme"){start=run({"nvme","sanitize",controller,std::string("--sanact=")+(chosen=="crypto"?"4":"2")});if(start.rc)throw std::runtime_error("NVMe sanitize command failed: "+start.out);std::cout<<start.out;wait_nvme(controller);}
  else if(tran=="sata"||tran=="ata"){start=run({"hdparm","--yes-i-know-what-i-am-doing",chosen=="crypto"?"--sanitize-crypto-scramble":"--sanitize-block-erase",dev.string()});if(start.rc)throw std::runtime_error("ATA sanitize command failed: "+start.out);std::cout<<start.out;wait_ata(dev.string());}
  else{start=run({"sg_sanitize",chosen=="crypto"?"--crypto":"--block","--quick","--wait","--verbose",dev.string()});if(start.rc)throw std::runtime_error("SCSI SANITIZE command failed or did not complete successfully: "+start.out);std::cout<<start.out<<"SCSI SANITIZE command reports completion.\n";}
- std::cout<<"SANITIZE SUCCESS: controller reports completion. Drive left unpartitioned/unformatted. This is not an independent forensic certification of every physical cell.\n";return 0;
+ std::cout<<"SANITIZE SUCCESS: controller reports completion. Drive left unpartitioned/unformatted. This is not an independent forensic certification of every physical cell.\n";
+ post_sanitize_disconnect(dev,tran);
+ return 0;
 }
 }
