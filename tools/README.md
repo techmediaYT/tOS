@@ -4,7 +4,7 @@
 
 techDESV's automatic emergency assessment is read-only. It validates partition bounds and logical-sector alignment using overflow-safe arithmetic. An unallocated partition-map range is not proof that a controller has sanitized those LBAs; techDESV never authorizes writes on that basis.
 
-The native executables are in [techbrute/](techbrute/). They are built with CMake and do not require Python. `techbrute-ptemp-copy` is a separately installed staging helper; it only copies a recovery filesystem tree when source and destination resolve to disjoint physical disks. It never authorizes same-disk `/ptemp` writes and does not perform a boot/runtime handoff. The current staging copy verifies file bytes and basic tree shape but is not yet a metadata-complete recovery image (ownership, ACLs, xattrs, capabilities, hard-link topology, and sparse extents are not preserved).
+The native executables are in [techbrute/](techbrute/). They are built with CMake and do not require Python. `techbrute-ptemp-copy` is a separately installed staging helper; it only copies a recovery filesystem tree when source and destination resolve to disjoint physical disks. It never authorizes same-disk `/ptemp` writes and does not perform a boot/runtime handoff. The helper checks physical ancestry before creating the destination and checks again immediately before copying. The current staging copy verifies file bytes and basic tree shape but is not yet a metadata-complete recovery image (ownership, ACLs, xattrs, capabilities, hard-link topology, and sparse extents are not preserved).
 
 ### Build dependencies
 

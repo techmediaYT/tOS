@@ -128,14 +128,34 @@ int main(int argc,char**argv) {
     }
     try {
         const fs::path src=fs::canonical(argv[2]);
-        const fs::path dst=fs::absolute(argv[4]).lexically_normal();
+        const fs::path requested=fs::absolute(argv[4]).lexically_normal();
         if(!fs::is_directory(src)) throw std::runtime_error("source root is not a directory");
-        if(dst==src||path_inside(dst,src))
+        if(requested==src||path_inside(requested,src))
             throw std::runtime_error("destination must not be the source directory or inside its tree");
-        fs::create_directories(dst);
-        if(!fs::is_empty(dst)) throw std::runtime_error("destination must be empty");
-        if(same_physical_device(src,dst))
+
+        // Resolve an existing ancestor first. Never create even the destination
+        // directory on the source disk before the physical-device guard passes.
+        fs::path ancestor=requested;
+        while(!fs::exists(ancestor)) {
+            const fs::path parent=ancestor.parent_path();
+            if(parent.empty()||parent==ancestor)
+                throw std::runtime_error("cannot resolve an existing destination parent");
+            ancestor=parent;
+        }
+        const fs::path canonicalAncestor=fs::canonical(ancestor);
+        if(path_inside(canonicalAncestor,src))
+            throw std::runtime_error("destination parent resolves inside the source tree");
+        if(same_physical_device(src,canonicalAncestor))
             throw std::runtime_error("refusing same-physical-device destination; sanitize-safe range is not proven");
+
+        fs::create_directories(requested);
+        const fs::path dst=fs::canonical(requested);
+        if(dst==src||path_inside(dst,src))
+            throw std::runtime_error("resolved destination must not be inside the source tree");
+        if(!fs::is_empty(dst)) throw std::runtime_error("destination must be empty");
+        // Recheck after creation to narrow mount/topology-change races.
+        if(same_physical_device(src,dst))
+            throw std::runtime_error("destination physical-device ancestry changed or overlaps source; refusing copy");
         struct stat st{};
         if(::stat(src.c_str(),&st)!=0) throw std::runtime_error("cannot stat source");
         std::cout<<"PTEMP_COPY state= COPYING source="<<src<<" destination="<<dst<<"\n";
