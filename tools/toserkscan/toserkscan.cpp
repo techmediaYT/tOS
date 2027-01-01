@@ -10,10 +10,13 @@
 #include <QProcess>
 #include <QRegularExpression>
 #include <QTemporaryDir>
+#include <QMap>
+#include <QSet>
 #include <QTextStream>
 
 #include <algorithm>
 #include <iostream>
+#include <unistd.h>
 
 namespace {
 const QString kDefaultKey = QStringLiteral("/usr/share/toserkscan/trust/tos-release.pub.pem");
@@ -43,6 +46,20 @@ CommandResult run(const QString &program, const QStringList &args, int timeoutMs
 bool safeRegular(const QString &path) {
     QFileInfo info(path);
     return info.isFile() && !info.isSymLink();
+}
+
+bool safeRelativePath(const QString &root, const QString &relative) {
+    if (relative.isEmpty() || relative.startsWith('/') || relative.contains('\\\\')) return false;
+    const QStringList parts = relative.split('/');
+    QString cursor = QFileInfo(root).canonicalFilePath();
+    if (cursor.isEmpty()) return false;
+    for (const QString &part : parts) {
+        if (part.isEmpty() || part == "." || part == "..") return false;
+        cursor = QDir(cursor).filePath(part);
+        const QFileInfo info(cursor);
+        if (info.isSymLink()) return false;
+    }
+    return true;
 }
 
 QString readValue(const QString &path, const QString &key) {
@@ -138,7 +155,9 @@ QJsonObject integrityAssessment(const QString &root, const QString &publicKey) {
     };
     const QString manifestPath = root + "/usr/lib/tos/integrity.manifest.json";
     const QString signaturePath = root + "/usr/lib/tos/integrity.manifest.sig";
-    if (!safeRegular(publicKey) || !safeRegular(manifestPath) || !safeRegular(signaturePath)) {
+    if (!safeRegular(publicKey) || !safeRelativePath(root, "usr/lib/tos/integrity.manifest.json") ||
+        !safeRelativePath(root, "usr/lib/tos/integrity.manifest.sig") ||
+        !safeRegular(manifestPath) || !safeRegular(signaturePath)) {
         add("manifest_trust", "critical", "trusted public key, manifest, or detached signature is missing or unsafe");
         return {{"status", "critical"}, {"recommended_mode", "emergency-recovery-diagnostics-only"}, {"checks", checks}};
     }
@@ -180,7 +199,7 @@ QJsonObject integrityAssessment(const QString &root, const QString &publicKey) {
         }
         seen.insert(relative);
         const QString target = QDir(root).filePath(relative);
-        if (!safeRegular(target)) {
+        if (!safeRelativePath(root, relative) || !safeRegular(target)) {
             add(relative, critical ? "critical" : "degraded", "file is missing, non-regular, or a symlink");
             criticalFailure |= critical; degraded |= !critical; continue;
         }
@@ -215,7 +234,8 @@ QJsonObject integrityAssessment(const QString &root, const QString &publicKey) {
             while (it.hasNext()) {
                 const QString file = it.next();
                 const QString relative = QDir(root).relativeFilePath(file);
-                if (QFileInfo(file).isSymLink() || !allowed.contains(relative)) inventoryOk = false;
+                if (!safeRelativePath(root, QDir(root).relativeFilePath(file)) ||
+                    QFileInfo(file).isSymLink() || !allowed.contains(relative)) inventoryOk = false;
             }
         }
         add("closed_world_inventory", inventoryOk ? "ok" : "critical",
