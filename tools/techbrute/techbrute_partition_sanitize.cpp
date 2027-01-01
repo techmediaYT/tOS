@@ -50,7 +50,7 @@ int sanitize_partition(const std::string& path,int argc,char** argv){
  while(std::getline(rows,row))if(field(row,"PATH")==path){type=field(row,"TYPE");parent=field(row,"PKNAME");ro=field(row,"RO");size=field(row,"SIZE");mounts=field(row,"MOUNTPOINTS");break;}
  if(type!="part"||parent.empty())throw std::runtime_error("target must be a directly addressable physical-disk partition");
  if(ro!="0")throw std::runtime_error("partition is read-only or writable state cannot be verified");
- auto disk=command({"lsblk","-P","-o","PATH,TYPE,SERIAL,MODEL,TRAN,RO","/dev/"+parent});
+ auto disk=command({"lsblk","-P","-o","PATH,TYPE,SERIAL,MODEL,TRAN,RO,SIZE","/dev/"+parent});
  if(disk.rc||disk.out.empty())throw std::runtime_error("cannot verify parent disk identity");
  const auto diskSerial=field(disk.out,"SERIAL");const auto model=field(disk.out,"MODEL");
  if(diskSerial.empty())throw std::runtime_error("parent disk serial unavailable; refusing destructive operation");
@@ -60,7 +60,36 @@ int sanitize_partition(const std::string& path,int argc,char** argv){
  auto rootAnc=command({"lsblk","-s","-nrpo","PATH",rootPath});
  if(rootAnc.rc)throw std::runtime_error("cannot resolve running system ancestry");
  bool systemTarget=false;std::istringstream ra(rootAnc.out);std::string x;while(ra>>x)if(x==path||x=="/dev/"+parent)systemTarget=true;
- if(systemTarget)std::cerr<<"WARNING: selected partition belongs to the running system/root device. Sanitizing it can immediately crash or destroy this OS.\\n";
+ bool bruteOnTarget=false;
+ if(systemTarget){
+  auto exeSource=command({"findmnt","-n","-o","SOURCE","-T","/proc/self/exe"});
+  if(!exeSource.rc&&!exeSource.out.empty()){
+   auto exePath=exeSource.out.substr(0,exeSource.out.find_first_of("\r\n"));
+   auto exeAnc=command({"lsblk","-s","-nrpo","PATH",exePath});
+   if(!exeAnc.rc){std::istringstream ei(exeAnc.out);std::string ep;while(ei>>ep)if(ep==path||ep=="/dev/"+parent)bruteOnTarget=true;}
+  }
+  std::cerr<<"\n============================================================\n"
+           <<"              SYSTEM PARTITION DETECTED\n"
+           <<"============================================================\n"
+           <<"Target specifications:\n"
+           <<"  Partition:    "<<path<<"\n"
+           <<"  Size:         "<<(size.empty()?"Unknown":size+" bytes")<<"\n"
+           <<"  Parent disk:  "<<"/dev/"+parent<<"\n"
+           <<"  Model:        "<<(field(disk.out,"MODEL").empty()?"Unknown":field(disk.out,"MODEL"))<<"\n"
+           <<"  Serial:       "<<diskSerial<<"\n"
+           <<"  Transport:    "<<(field(disk.out,"TRAN").empty()?"Unknown":field(disk.out,"TRAN"))<<"\n"
+           <<"  Root device:  YES\n"
+           <<"  System disk:  YES\n"
+           <<"  techBrute on target: "<<(bruteOnTarget?"YES":"NO / could not verify")<<"\n\n"
+           <<"WARNING: SYSTEM PARTITION SANITIZATION\n"
+           <<"This partition belongs to the drive hosting the running operating system. Sanitizing it\n"
+           <<"can permanently destroy system data, immediately crash or freeze the OS, and make the\n"
+           <<"system unbootable. This operation is irreversible.\n";
+  if(bruteOnTarget)std::cerr<<"CRITICAL: techBrute itself is running from this drive. Erasing a partition\n"
+                              <<"that contains the running program or its supporting files may corrupt\n"
+                              <<"the whole disk, not merely interrupt techBrute.\n";
+  std::cerr<<"============================================================\n";
+ }
  if(!mounts.empty()&&!systemTarget)throw std::runtime_error("partition is mounted; unmount it before sanitizing");
  auto holders=fs::path("/sys/class/block")/fs::path(path).filename()/"holders";
  if(fs::exists(holders)&&fs::directory_iterator(holders)!=fs::directory_iterator()&&!systemTarget)throw std::runtime_error("partition has active holders; refusing sanitize");
