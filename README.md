@@ -7,6 +7,7 @@ This repository contains the tOS project entry point and recovery tooling.
 - [tOSERK scanner prototype](tools/toserkscan.py) — read-only signed-manifest assessment; it rejects symlinked trust paths and non-canonical manifest paths. It is not a production trust system.
 - [Recovery implementation status](docs/RECOVERY_IMPLEMENTATION_STATUS.md) — audited implemented, missing, and unverified recovery components.
 - [tOSERK manifest format 2](docs/TOserk_MANIFEST_V2.md) — closed-world signed inventory rules and transition behavior.
+- [Signed manifest generator](tools/toserkscan-manifest) — Bash release tool that creates and signs format-2 inventories without copying the private key.
 - [techBrute native C++ utility](tools/techbrute/) — block-device inventory, SMART diagnostics, resumable raw imaging, partition/filesystem inspection, structure-aware filesystem recovery, signature-based carving, and an initial Qt 6 graphical workspace. No Python runtime is used by techBrute.
 
 ## Full setup (Debian / Ubuntu)
@@ -24,18 +25,23 @@ sudo apt install -y \
 # 2. Optional: NVMe controller-native sanitize support
 sudo apt install -y nvme-cli
 
-# 3. Optional: Qt 6 graphical workspace and Wayland/techBlur integration
+# 3. Optional: signed tOS release-manifest generation (release engineering only)
+sudo apt install -y jq
+# The private signing key must be stored outside the repository and target root.
+# See docs/TOserk_MANIFEST_V2.md before generating any release manifest.
+
+# 4. Optional: Qt 6 graphical workspace and Wayland/techBlur integration
 sudo apt install -y \
   qt6-base-dev qt6-wayland-dev qt6-wayland-private-dev \
   qt6-base-private-dev
 
-# 4. Configure, build, and install techBrute
+# 5. Configure, build, and install techBrute
 cmake -S tools/techbrute -B build/techbrute \
   -DCMAKE_BUILD_TYPE=Release
 cmake --build build/techbrute --parallel
 sudo cmake --install build/techbrute
 
-# 5. Optional: configure techPowerDetector and techPortBroker
+# 6. Optional: configure techPowerDetector and techPortBroker
 # Only do this when the board exposes calibrated per-port sensors.
 sudo install -Dm644 \
   /usr/local/etc/techpowerdetector.conf.example \
@@ -48,11 +54,11 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now techportbroker.service
 sudo systemctl enable --now techpowerdetector.service
 
-# 6. Verify the installation
+# 7. Verify the installation
 techBrute --help
 techpowerdetector-discover --json
 
-# 7. Optional: launch the Qt graphical workspace
+# 8. Optional: launch the Qt graphical workspace
 sudo techBrute -g
 ```
 
