@@ -75,7 +75,7 @@ Debian/Ubuntu:
 
 ```sh
 sudo apt install build-essential cmake gcc gnu-efi binutils
-cmake -S tools/techboot -B build/techboot-uefi -DTECHBOOT_BUILD_UEFI=ON
+cmake -S tools/techboot -B build/techboot-uefi -DTECHBOOT_BUILD_LINUX=OFF -DTECHBOOT_BUILD_UEFI=ON
 cmake --build build/techboot-uefi --target techboot_uefi --parallel
 file build/techboot-uefi/techBoot.efi
 ```
