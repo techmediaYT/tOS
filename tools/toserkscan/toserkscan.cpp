@@ -221,10 +221,19 @@ QJsonObject integrityAssessment(const QString &root, const QString &publicKey) {
         const QJsonArray mutableArray = object.value("mutable_paths").toArray();
         const QJsonArray criticalArray = object.value("critical_paths").toArray();
         QSet<QString> allowed = seen;
-        for (const QJsonValue &value : mutableArray) allowed.insert(value.toString());
+        QSet<QString> mutablePaths;
         bool inventoryOk = !roots.isEmpty() && !criticalArray.isEmpty();
+        for (const QJsonValue &value : mutableArray) {
+            const QString path = value.toString();
+            if (path.isEmpty() || mutablePaths.contains(path) || seen.contains(path) ||
+                !safeRelativePath(root, path) || !safeRegular(QDir(root).filePath(path))) {
+                inventoryOk = false;
+            }
+            mutablePaths.insert(path);
+            allowed.insert(path);
+        }
         for (const QJsonValue &value : criticalArray)
-            if (!seen.contains(value.toString())) inventoryOk = false;
+            if (!seen.contains(value.toString()) || mutablePaths.contains(value.toString())) inventoryOk = false;
         for (const QJsonValue &value : roots) {
             const QString rel = value.toString();
             if (rel.isEmpty() || rel.startsWith('/') || rel.contains("..")) { inventoryOk = false; continue; }
@@ -394,6 +403,9 @@ int main(int argc, char **argv) {
             << " | tDE=" << (report.value("is_tde").toBool() ? "yes" : "no")
             << " | Reinstall=" << (report.value("reinstall_available").toBool() ? "available" : "UNAVAILABLE") << '\n'
             << report.value("reinstall_message").toString() << '\n';
+        if (report.contains("integrity_status"))
+            QTextStream(stdout) << "Integrity: " << report.value("integrity_status").toString()
+                                << " | mode: " << report.value("recommended_mode").toString() << '\n';
     } else {
         const QJsonArray found = report.value("installations").toArray();
         if (found.isEmpty()) QTextStream(stdout) << "No GNU/Linux installations found on supported readable filesystems.\n";
@@ -413,5 +425,18 @@ int main(int argc, char **argv) {
             QTextStream(stdout) << "WARNING " << item.value("device").toString() << ": " << item.value("reason").toString() << '\n';
         }
     }
-    return report.contains("error") ? 2 : 0;
+    if (report.contains("error")) return 2;
+    if (report.contains("distribution_name")) {
+        const QString status = report.value("integrity_status").toString();
+        return status == "critical" ? 3 : (status == "degraded" ? 1 : 0);
+    }
+    const QJsonArray found = report.value("installations").toArray();
+    if (found.isEmpty()) return 2;
+    bool degraded = false;
+    for (const QJsonValue &value : found) {
+        const QString status = value.toObject().value("integrity_status").toString();
+        if (status == "critical") return 3;
+        degraded |= status == "degraded";
+    }
+    return degraded ? 1 : 0;
 }
