@@ -50,13 +50,14 @@ This is an initial graphical firmware interface, not yet full visual parity with
 Debian/Ubuntu:
 
 ```sh
-sudo apt install build-essential cmake g++ qt6-base-dev efibootmgr
+sudo apt install build-essential cmake g++ qt6-base-dev qt6-svg-dev efibootmgr
 cmake -S tools/techboot -B build/techboot -DCMAKE_BUILD_TYPE=Release
 cmake --build build/techboot --parallel
 sudo cmake --install build/techboot
 techboot
 ```
 
+The Qt frontend does not draw substitute Fedora, Windows, Ubuntu, or other vendor marks. It looks for the OS-provided logo using the detected distribution ID and standard pixmap/hicolor icon locations (including scalable SVG assets when the Qt SVG image plugin is installed). It can also inspect supported boot targets read-only and cache a discovered distro logo. If a genuine asset is unavailable or cannot be decoded, it displays a neutral **OS** placeholder rather than a hand-drawn imitation. The SVG plugin is optional at runtime; on Debian/Ubuntu install it with `qt6-svg-dev` (on Fedora, `qt6-qtsvg`).\n
 Fedora:
 
 ```sh
