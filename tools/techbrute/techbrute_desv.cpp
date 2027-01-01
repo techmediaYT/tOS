@@ -133,15 +133,22 @@ int techbrute_desv_assess(int argc,char** argv) {
         const auto diskBytes=number(target->size,"disk SIZE");
         const auto logical=target->logical.empty()?512ULL:number(target->logical,"LOG-SEC");
         if(logical==0 || logical%512ULL!=0) throw std::runtime_error("unsupported logical sector size");
-        const auto totalSectors=(diskBytes+511ULL)/512ULL;
+        // lsblk START/SIZE values use 512-byte sectors. Avoid overflow-prone
+        // addition-based ceiling division at the UINT64_MAX boundary.
+        const auto totalSectors=diskBytes/512ULL+(diskBytes%512ULL!=0ULL);
+        const auto logicalSectors=logical/512ULL;
+        if(diskBytes%logical!=0ULL)
+            throw std::runtime_error("disk size is not aligned to its logical sector size");
         std::vector<Range> used;
         for(const auto& row:rows) {
             if(row.type!="part" || row.parent!=target->name) continue;
             const auto first=number(row.start,"partition START");
             const auto bytes=number(row.size,"partition SIZE");
-            const auto count=(bytes+511ULL)/512ULL;
+            const auto count=bytes/512ULL+(bytes%512ULL!=0ULL);
             if(first>totalSectors || count>totalSectors-first)
                 throw std::runtime_error("partition extends beyond disk bounds; refusing assessment");
+            if(first%logicalSectors!=0ULL || count%logicalSectors!=0ULL)
+                throw std::runtime_error("partition extent is not aligned to the device logical sector size; refusing assessment");
             used.push_back({first,first+count});
         }
         std::sort(used.begin(),used.end(),[](const Range& a,const Range& b){return a.first<b.first;});
@@ -153,7 +160,7 @@ int techbrute_desv_assess(int argc,char** argv) {
             cursor=range.end;
         }
         if(cursor<totalSectors) gaps.push_back({cursor,totalSectors});
-        const auto requiredSectors=(required+511ULL)/512ULL;
+        const auto requiredSectors=required/512ULL+(required%512ULL!=0ULL);
         std::cout<<"techDESV DEVICE EMERGENCY SPACE ASSESSMENT\n"
                  <<"disk="<<target->path<<"\ndisk_bytes="<<diskBytes<<"\nlogical_sector_bytes="<<logical
                  <<"\nrequired_bytes="<<required<<"\n";
@@ -161,7 +168,11 @@ int techbrute_desv_assess(int argc,char** argv) {
         int index=0, fitting=0;
         for(const auto& gap:gaps) {
             const auto sectors=gap.end-gap.first;
+            if(sectors>std::numeric_limits<unsigned long long>::max()/512ULL)
+                throw std::runtime_error("unallocated range capacity overflows byte representation");
             const auto bytes=sectors*512ULL;
+            if(gap.first%logicalSectors!=0ULL || gap.end%logicalSectors!=0ULL)
+                throw std::runtime_error("unallocated range is not aligned to the device logical sector size; refusing assessment");
             largest=std::max(largest,bytes);
             std::cout<<"range_"<<index++<<"_start_lba_512="<<gap.first
                      <<"\nrange_"<<index-1<<"_end_lba_512_exclusive="<<gap.end

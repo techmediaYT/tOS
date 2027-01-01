@@ -2,6 +2,8 @@
 
 ## techBrute (native C++)
 
+techDESV's automatic emergency assessment is read-only. It validates partition bounds and logical-sector alignment using overflow-safe arithmetic. An unallocated partition-map range is not proof that a controller has sanitized those LBAs; techDESV never authorizes writes on that basis.
+
 The native executable is in [techbrute/](techbrute/). It is built with CMake and does not require Python.
 
 ### Build dependencies

@@ -38,4 +38,18 @@ if "$bin" desv-assess --disk /dev/fake0 --required-bytes 0 >/dev/null 2>&1; then
     echo "expected missing disk argument to fail" >&2
     exit 1
 fi
+# A partition extent misaligned to 4 KiB logical sectors must fail closed.
+cat > "$tmp/bin/lsblk" <<'MOCK'
+#!/bin/sh
+cat <<'ROWS'
+NAME="fake0" PATH="/dev/fake0" TYPE="disk" PKNAME="" START="" SIZE="33554432" LOG-SEC="4096" MAJ:MIN="7:0"
+NAME="fake0p1" PATH="/dev/fake0p1" TYPE="part" PKNAME="fake0" START="2049" SIZE="8388608" LOG-SEC="4096" MAJ:MIN="7:1"
+ROWS
+MOCK
+chmod +x "$tmp/bin/lsblk"
+if PATH="$tmp/bin:$PATH" "$bin" desv-assess --disk /dev/fake0 --required-bytes 1 >"$tmp/misaligned.out" 2>&1; then
+    echo "expected misaligned 4 KiB partition extent to fail" >&2
+    exit 1
+fi
+grep -q 'not aligned to the device logical sector size' "$tmp/misaligned.out"
 echo "techDESV tests passed"

@@ -8,6 +8,8 @@ This file separates code that exists in the repository from the target architect
 
 ## Implemented in the repository
 
+- techDESV uses overflow-safe 512-byte-sector capacity calculations, validates partition and candidate-range alignment against the device logical sector size, and refuses malformed/out-of-bounds layouts. Partition-map findings remain diagnostic only and never authorize writes.
+
 - `tools/toserkscan/`: native C++17 / Qt 6 Core scanner, built as the `toserkscan` executable.
 - `--scan-disks` enumerates block devices/partitions with lsblk, inspects existing mounts, and temporarily mounts allowlisted filesystem types read-only to discover GNU/Linux roots. ext2/3/4 use `noload`, XFS uses `norecovery`, and Btrfs uses `nologreplay`; cleanup attempts to unmount every temporary mount.
 - Distribution discovery reads `/etc/os-release` or `/usr/lib/os-release` without executing target files. It separately recognizes tOS and detects tDE from the baked-image marker or installed `techcompositor.desktop` session files.
