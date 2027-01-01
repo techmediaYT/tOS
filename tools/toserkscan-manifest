@@ -181,74 +181,8 @@ for inv in "${inventory_roots[@]}"; do
     echo "Special filesystem object found inside inventory root: $inv" >&2; exit 2
   fi
   while IFS= read -r -d '' file; do
-    rel="${file#"$root"/}"
-    [[ "$rel" != *    digest="$(sha256sum -- "$file" | awk '{print $1}')"
-    [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || { echo "Could not hash $rel" >&2; exit 2; }
-    is_critical=false
-    [[ -n "${critical_seen[$rel]+x}" ]] && is_critical=true
-    files_json="$(jq -c --arg path "$rel" --arg sha "$digest" --argjson critical "$is_critical" \
-      '. + [{path:$path,sha256:$sha,critical:$critical}]' <<< "$files_json")"
-  done < <(find -P "$base" -type f -print0 | sort -z)
-done
-
-(("${#files_json}" > 2)) || { echo "Protected inventory contains no hashable files" >&2; exit 2; }
-for rel in "${critical_paths[@]}"; do
-  [[ "$(jq -r --arg path "$rel" '[.[] | select(.path == $path)] | length' <<< "$files_json")" -eq 1 ]] || {
-    echo "Critical path is missing or mutable: $rel" >&2; exit 2;
-  }
-done
-
-roots_json="$(printf '%s\n' "${inventory_roots[@]}" | jq -Rsc 'split("\n")[:-1]')"
-critical_json="$(printf '%s\n' "${critical_paths[@]}" | jq -Rsc 'split("\n")[:-1]')"
-mutable_json="$(printf '%s\n' "${mutable_paths[@]}" | jq -Rsc 'split("\n")[:-1]')"
-jq -S -n --argjson roots "$roots_json" --argjson critical "$critical_json" \
-  --argjson mutable "$mutable_json" --argjson files "$files_json" \
-  '{format:2,inventory_roots:$roots,critical_paths:$critical,mutable_paths:$mutable,files:$files}' \
-  > "$tmpdir/manifest.json"
-
-openssl dgst -sha256 -sign "$private_key" -out "$tmpdir/manifest.sig" "$tmpdir/manifest.json"
-openssl dgst -sha256 -verify "$public_key" -signature "$tmpdir/manifest.sig" "$tmpdir/manifest.json" >/dev/null
-chmod 0644 "$tmpdir/manifest.json" "$tmpdir/manifest.sig"
-mv -T -- "$tmpdir/manifest.json" "$output"
-mv -T -- "$tmpdir/manifest.sig" "$signature"
-echo "Created signed format-2 manifest: $output"
-echo "Created detached signature: $signature"
-echo "Protected roots: ${inventory_roots[*]}"
-echo "Required critical files: ${critical_paths[*]}"
-\\n'* && "$rel" != *    digest="$(sha256sum -- "$file" | awk '{print $1}')"
-    [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || { echo "Could not hash $rel" >&2; exit 2; }
-    is_critical=false
-    [[ -n "${critical_seen[$rel]+x}" ]] && is_critical=true
-    files_json="$(jq -c --arg path "$rel" --arg sha "$digest" --argjson critical "$is_critical" \
-      '. + [{path:$path,sha256:$sha,critical:$critical}]' <<< "$files_json")"
-  done < <(find -P "$base" -type f -print0 | sort -z)
-done
-
-(("${#files_json}" > 2)) || { echo "Protected inventory contains no hashable files" >&2; exit 2; }
-for rel in "${critical_paths[@]}"; do
-  [[ "$(jq -r --arg path "$rel" '[.[] | select(.path == $path)] | length' <<< "$files_json")" -eq 1 ]] || {
-    echo "Critical path is missing or mutable: $rel" >&2; exit 2;
-  }
-done
-
-roots_json="$(printf '%s\n' "${inventory_roots[@]}" | jq -Rsc 'split("\n")[:-1]')"
-critical_json="$(printf '%s\n' "${critical_paths[@]}" | jq -Rsc 'split("\n")[:-1]')"
-mutable_json="$(printf '%s\n' "${mutable_paths[@]}" | jq -Rsc 'split("\n")[:-1]')"
-jq -S -n --argjson roots "$roots_json" --argjson critical "$critical_json" \
-  --argjson mutable "$mutable_json" --argjson files "$files_json" \
-  '{format:2,inventory_roots:$roots,critical_paths:$critical,mutable_paths:$mutable,files:$files}' \
-  > "$tmpdir/manifest.json"
-
-openssl dgst -sha256 -sign "$private_key" -out "$tmpdir/manifest.sig" "$tmpdir/manifest.json"
-openssl dgst -sha256 -verify "$public_key" -signature "$tmpdir/manifest.sig" "$tmpdir/manifest.json" >/dev/null
-chmod 0644 "$tmpdir/manifest.json" "$tmpdir/manifest.sig"
-mv -T -- "$tmpdir/manifest.json" "$output"
-mv -T -- "$tmpdir/manifest.sig" "$signature"
-echo "Created signed format-2 manifest: $output"
-echo "Created detached signature: $signature"
-echo "Protected roots: ${inventory_roots[*]}"
-echo "Required critical files: ${critical_paths[*]}"
-\\r'* ]] || {
+    rel="\${file#"$root"/}"
+    [[ "$rel" != *$'\n'* && "$rel" != *$'\r'* ]] || {
       echo "Unsupported newline in protected file path" >&2; exit 2;
     }
     [[ -n "${mutable_seen[$rel]+x}" ]] && continue
@@ -268,9 +202,17 @@ for rel in "${critical_paths[@]}"; do
   }
 done
 
-roots_json="$(printf '%s\n' "${inventory_roots[@]}" | jq -Rsc 'split("\n")[:-1]')"
-critical_json="$(printf '%s\n' "${critical_paths[@]}" | jq -Rsc 'split("\n")[:-1]')"
-mutable_json="$(printf '%s\n' "${mutable_paths[@]}" | jq -Rsc 'split("\n")[:-1]')"
+array_to_json() {
+  local -n values="$1"
+  if (("\${#values[@]}" == 0)); then
+    printf '[]'
+  else
+    printf '%s\n' "\${values[@]}" | jq -Rsc 'split("\n")[:-1]'
+  fi
+}
+roots_json="$(array_to_json inventory_roots)"
+critical_json="$(array_to_json critical_paths)"
+mutable_json="$(array_to_json mutable_paths)"
 jq -S -n --argjson roots "$roots_json" --argjson critical "$critical_json" \
   --argjson mutable "$mutable_json" --argjson files "$files_json" \
   '{format:2,inventory_roots:$roots,critical_paths:$critical,mutable_paths:$mutable,files:$files}' \
