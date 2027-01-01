@@ -18,6 +18,7 @@
 #include <QByteArray>
 #include <cerrno>
 #include <cstring>
+#include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -194,6 +195,91 @@ int openRegularAtRootNoFollow(const QString &root, const QString &relative,
     return directory;
 }
 
+bool walkInventoryDirectory(int directoryFd, const QString &prefix,
+                           const QSet<QString> &allowed, bool *valid) {
+    const int duplicate = ::dup(directoryFd);
+    if (duplicate < 0) { *valid = false; return false; }
+    DIR *stream = ::fdopendir(duplicate);
+    if (!stream) { ::close(duplicate); *valid = false; return false; }
+    errno = 0;
+    while (dirent *entry = ::readdir(stream)) {
+        const QByteArray rawName(entry->d_name);
+        if (rawName == "." || rawName == "..") continue;
+        const QString name = QString::fromUtf8(rawName);
+        if (name.isEmpty() || name.toUtf8() != rawName) {
+            *valid = false;
+            continue;
+        }
+        const QString relative = prefix.isEmpty() ? name : prefix + QLatin1Char('/') + name;
+        struct stat st {};
+        if (::fstatat(::dirfd(stream), rawName.constData(), &st, AT_SYMLINK_NOFOLLOW) != 0) {
+            *valid = false;
+            continue;
+        }
+        if (S_ISDIR(st.st_mode)) {
+            const int child = ::openat(::dirfd(stream), rawName.constData(),
+                                       O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+            if (child < 0) {
+                *valid = false;
+                continue;
+            }
+            struct stat opened {};
+            if (::fstat(child, &opened) != 0 || !S_ISDIR(opened.st_mode) ||
+                opened.st_dev != st.st_dev || opened.st_ino != st.st_ino) {
+                *valid = false;
+                ::close(child);
+                continue;
+            }
+            walkInventoryDirectory(child, relative, allowed, valid);
+            ::close(child);
+        } else if (S_ISREG(st.st_mode)) {
+            const int file = ::openat(::dirfd(stream), rawName.constData(),
+                                      O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+            if (file < 0) {
+                *valid = false;
+                continue;
+            }
+            struct stat opened {};
+            if (::fstat(file, &opened) != 0 || !S_ISREG(opened.st_mode) ||
+                opened.st_dev != st.st_dev || opened.st_ino != st.st_ino ||
+                !allowed.contains(relative)) *valid = false;
+            ::close(file);
+        } else {
+            *valid = false;
+        }
+        errno = 0;
+    }
+    if (errno != 0) *valid = false;
+    ::closedir(stream);
+    return *valid;
+}
+
+bool verifyInventoryRootNoFollow(const QString &root, const QString &relative,
+                                 const QSet<QString> &allowed) {
+    const QStringList parts = relative.split('/');
+    if (parts.isEmpty()) return false;
+    int directory = ::open(QFile::encodeName(root).constData(),
+                           O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (directory < 0) return false;
+    for (const QString &part : parts) {
+        const QByteArray component = QFile::encodeName(part);
+        if (component.isEmpty() || component == "." || component == ".." ||
+            component.contains('/')) {
+            ::close(directory);
+            return false;
+        }
+        const int next = ::openat(directory, component.constData(),
+                                  O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        ::close(directory);
+        if (next < 0) return false;
+        directory = next;
+    }
+    bool valid = true;
+    walkInventoryDirectory(directory, relative, allowed, &valid);
+    ::close(directory);
+    return valid;
+}
+
 bool readDescriptorBounded(int fd, qsizetype maximum, QByteArray *contents,
                            QString *error) {
     struct stat st {};
@@ -361,10 +447,13 @@ QJsonObject integrityAssessment(const QString &root, const QString &publicKey) {
         bool inventoryOk = !roots.isEmpty() && !criticalArray.isEmpty();
         for (const QJsonValue &value : mutableArray) {
             const QString path = value.toString();
+            QString mutableError;
+            const int mutableFd = openRegularAtRootNoFollow(root, path, &mutableError);
             if (path.isEmpty() || mutablePaths.contains(path) || seen.contains(path) ||
-                !safeRelativePath(root, path) || !safeRegular(QDir(root).filePath(path))) {
+                mutableFd < 0) {
                 inventoryOk = false;
             }
+            if (mutableFd >= 0) ::close(mutableFd);
             mutablePaths.insert(path);
             allowed.insert(path);
         }
@@ -373,15 +462,7 @@ QJsonObject integrityAssessment(const QString &root, const QString &publicKey) {
         for (const QJsonValue &value : roots) {
             const QString rel = value.toString();
             if (rel.isEmpty() || rel.startsWith('/') || rel.contains("..")) { inventoryOk = false; continue; }
-            const QString base = QDir(root).filePath(rel);
-            if (!QFileInfo(base).isDir() || QFileInfo(base).isSymLink()) { inventoryOk = false; continue; }
-            QDirIterator it(base, QDir::Files | QDir::Hidden | QDir::System, QDirIterator::Subdirectories);
-            while (it.hasNext()) {
-                const QString file = it.next();
-                const QString relative = QDir(root).relativeFilePath(file);
-                if (!safeRelativePath(root, QDir(root).relativeFilePath(file)) ||
-                    QFileInfo(file).isSymLink() || !allowed.contains(relative)) inventoryOk = false;
-            }
+            if (!verifyInventoryRootNoFollow(root, rel, allowed)) inventoryOk = false;
         }
         add("closed_world_inventory", inventoryOk ? "ok" : "critical",
             inventoryOk ? "protected inventory roots contain no unlisted files" :
