@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Exercises the production sanitize CLI against a disposable loop device while
-# faking only the system-root inventory. No host disk receives an erase command.
+# faking only the system-root inventory. PAM success is stubbed only for this
+# test process; the destructive hdparm command is always intercepted and fails.
 set -euo pipefail
 
 if [[ $EUID -ne 0 ]]; then
   echo "Run this test as root (CI invokes it with sudo)." >&2
   exit 2
 fi
-binary=${1:?usage: techbrute_sanitize_fake_root_test.sh /path/to/techbrute}
+binary=\${1:?usage: techbrute_sanitize_fake_root_test.sh /path/to/techbrute}
 binary=$(readlink -f "$binary")
 tmp=$(mktemp -d)
 loopdev=""
@@ -22,10 +23,10 @@ loopdev=$(losetup --find --show "$tmp/backing.img")
 mkdir -p "$tmp/fakebin"
 export TECHBRUTE_TEST_TARGET="$loopdev"
 export TECHBRUTE_TEST_LOG="$tmp/commands.log"
+export TECHBRUTE_PAM_LOG="$tmp/pam.log"
 
 cat >"$tmp/fakebin/findmnt" <<'SH'
 #!/usr/bin/env bash
-# Pretend the running system's root is on the same physical device as target.
 printf '/dev/fake-root-part\n'
 SH
 
@@ -35,7 +36,6 @@ args="$*"
 if [[ "$args" == *"PATH,TYPE,MODEL,SERIAL,TRAN,RO,MAJ:MIN"* ]]; then
   printf 'PATH="%s" TYPE="disk" MODEL="Disposable loop test" SERIAL="FAKE-ROOT-TEST-001" TRAN="sata" RO="0" MAJ:MIN="7:0"\n' "$TECHBRUTE_TEST_TARGET"
 elif [[ "$args" == *"MAJ:MIN"* ]]; then
-  # The root ancestry deliberately aliases the disposable target ancestry.
   printf '7:0\n'
 elif [[ "$args" == *"MOUNTPOINT"* ]]; then
   :
@@ -48,7 +48,7 @@ SH
 cat >"$tmp/fakebin/hdparm" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$TECHBRUTE_TEST_LOG"
-if [[ "${1:-}" == "-I" ]]; then
+if [[ "\${1:-}" == "-I" ]]; then
   cat <<'CAPS'
           Commands/features:
              Sanitize Device feature set
@@ -57,13 +57,46 @@ if [[ "${1:-}" == "-I" ]]; then
 CAPS
   exit 0
 fi
-echo "FAIL: destructive hdparm command reached fake device shim" >&2
-exit 91
+echo "TEST GUARD: destructive hdparm command intercepted; no device command was issued." >&2
+exit 92
 SH
 chmod +x "$tmp/fakebin/"*
 export PATH="$tmp/fakebin:$PATH"
 
-run_case() {
+cat >"$tmp/fake_pam.c" <<'C'
+#define _GNU_SOURCE
+#include <security/pam_appl.h>
+#include <stdio.h>
+#include <stdlib.h>
+static void record(const char *event) {
+  const char *path = getenv("TECHBRUTE_PAM_LOG");
+  if (!path) return;
+  FILE *f = fopen(path, "a");
+  if (f) { fprintf(f, "%s\n", event); fclose(f); }
+}
+int pam_start(const char *service, const char *user,
+              const struct pam_conv *conversation, pam_handle_t **handle) {
+  (void)conversation;
+  if (!service || !user || !handle) return PAM_SYSTEM_ERR;
+  *handle = (pam_handle_t *)0x1;
+  char event[256];
+  snprintf(event, sizeof(event), "pam_start:%s:%s", service, user);
+  record(event);
+  return PAM_SUCCESS;
+}
+int pam_authenticate(pam_handle_t *handle, int flags) {
+  (void)handle; (void)flags; record("pam_authenticate"); return PAM_SUCCESS;
+}
+int pam_acct_mgmt(pam_handle_t *handle, int flags) {
+  (void)handle; (void)flags; record("pam_acct_mgmt"); return PAM_SUCCESS;
+}
+int pam_end(pam_handle_t *handle, int status) {
+  (void)handle; (void)status; record("pam_end"); return PAM_SUCCESS;
+}
+C
+cc -shared -fPIC -o "$tmp/fake_pam.so" "$tmp/fake_pam.c"
+
+run_cancel_case() {
   local label="$1" input="$2" extra="$3"
   local output="$tmp/$label.out" rc=0
   : >"$TECHBRUTE_TEST_LOG"
@@ -72,18 +105,14 @@ run_case() {
   rc=$?
   set -e
   if [[ $rc -eq 0 ]]; then
-    cat "$output"
-    echo "FAIL: $label unexpectedly succeeded" >&2
-    exit 1
+    cat "$output"; echo "FAIL: $label unexpectedly succeeded" >&2; exit 1
   fi
   grep -q 'running system/root device' "$output" || {
     cat "$output"; echo "FAIL: $label did not classify target as the running root device" >&2; exit 1;
   }
-  if grep -Eq -- '--sanitize-(block-erase|crypto-scramble)' "$TECHBRUTE_TEST_LOG"; then
-    echo "FAIL: $label reached a destructive sanitize command" >&2
-    cat "$TECHBRUTE_TEST_LOG" >&2
-    exit 1
-  fi
+  [[ ! -s "$TECHBRUTE_TEST_LOG" ]] || {
+    echo "FAIL: $label reached hdparm despite cancellation" >&2; cat "$TECHBRUTE_TEST_LOG" >&2; exit 1;
+  }
   if [[ "$label" == "safe-mode-second-confirmation" ]]; then
     grep -q -- '--safe-mode: Are you CERTAIN you want to continue?' "$output" || {
       cat "$output"; echo "FAIL: safe-mode second certainty prompt missing" >&2; exit 1;
@@ -93,12 +122,57 @@ run_case() {
       cat "$output"; echo "FAIL: certainty prompt missing" >&2; exit 1;
     }
   fi
-  echo "PASS: $label — fake / ancestry detected; cancellation prevented all destructive commands."
+  echo "PASS: $label — fake / ancestry detected; cancellation blocked all erase commands."
 }
 
-# First certainty question declined.
-run_case "first-confirmation-cancel" "NO\n" ""
-# Safe mode: first YES accepted, second certainty question declined.
-run_case "safe-mode-second-confirmation" "YES\nNO\n" "--safe-mode"
+run_authorized_case() {
+  local label="$1" extra="$2"
+  local output="$tmp/$label.out" rc=0
+  local input="YES\n"
+  if [[ "$extra" == "--safe-mode" ]]; then input+="YES\n"; fi
+  input+="I understand this will permanently erase the system drive\n"
+  input+="test-only-password\n"
+  input+="SANITIZE $loopdev FAKE-ROOT-TEST-001\n"
+  input+="I understand this will permanently erase all data on this drive\n"
+  : >"$TECHBRUTE_TEST_LOG"
+  : >"$TECHBRUTE_PAM_LOG"
+  set +e
+  printf '%b' "$input" |
+    LD_PRELOAD="$tmp/fake_pam.so" "$binary" sanitize "$loopdev" --method block --execute $extra >"$output" 2>&1
+  rc=$?
+  set -e
+  if [[ $rc -eq 0 ]]; then
+    cat "$output"; echo "FAIL: $label unexpectedly reported sanitize success" >&2; exit 1
+  fi
+  grep -q 'SYSTEM SANITIZE OVERRIDE AUTHORIZED' "$output" || {
+    cat "$output"; echo "FAIL: $label did not pass the phrase/PAM authorization branch" >&2; exit 1;
+  }
+  grep -q 'First confirmation' "$output" || {
+    cat "$output"; echo "FAIL: $label did not reach device-identity confirmation" >&2; exit 1;
+  }
+  grep -q 'Final confirmation' "$output" || {
+    cat "$output"; echo "FAIL: $label did not reach final erase confirmation" >&2; exit 1;
+  }
+  grep -q 'ATA sanitize command failed' "$output" || {
+    cat "$output"; echo "FAIL: $label did not reach the guarded ATA command boundary" >&2; exit 1;
+  }
+  grep -q '^pam_start:login:root$' "$TECHBRUTE_PAM_LOG" || {
+    echo "FAIL: $label did not invoke the login PAM service for root" >&2; cat "$TECHBRUTE_PAM_LOG" >&2; exit 1;
+  }
+  grep -q '^pam_authenticate$' "$TECHBRUTE_PAM_LOG" &&
+    grep -q '^pam_acct_mgmt$' "$TECHBRUTE_PAM_LOG" &&
+    grep -q '^pam_end$' "$TECHBRUTE_PAM_LOG" || {
+      echo "FAIL: $label did not complete the PAM call sequence" >&2; cat "$TECHBRUTE_PAM_LOG" >&2; exit 1;
+    }
+  grep -q -- '--yes-i-know-what-i-am-doing --sanitize-block-erase' "$TECHBRUTE_TEST_LOG" || {
+    echo "FAIL: $label did not reach the fake hdparm interception point" >&2; cat "$TECHBRUTE_TEST_LOG" >&2; exit 1;
+  }
+  echo "PASS: $label — certainty, exact phrase, PAM, device identity and final confirmation completed; fake hdparm blocked the erase."
+}
 
-echo "PASS: fake-root sanitize safety test completed on disposable loop device $loopdev."
+run_cancel_case "first-confirmation-cancel" "NO\n" ""
+run_cancel_case "safe-mode-second-confirmation" "YES\nNO\n" "--safe-mode"
+run_authorized_case "full-authorization" ""
+run_authorized_case "safe-mode-full-authorization" "--safe-mode"
+
+echo "PASS: fake-root sanitize test completed on disposable loop device $loopdev."
