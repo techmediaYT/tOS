@@ -13,6 +13,7 @@ on:
     paths:
       - "tools/toserkscan/**"
       - "tools/toserkscan-manifest"
+      - "tools/tests/toserkscan_manifest_test.sh"
       - "docs/**"
       - "README.md"
       - ".github/workflows/toserk-tests.yml"
