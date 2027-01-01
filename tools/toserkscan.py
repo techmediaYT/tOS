@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -56,6 +57,15 @@ def _has_symlink_component(path: Path) -> bool:
         except OSError:
             return True
     return False
+
+
+def _is_safe_directory(path: Path) -> bool:
+    if _has_symlink_component(path):
+        return False
+    try:
+        return stat.S_ISDIR(path.lstat().st_mode)
+    except OSError:
+        return False
 
 
 def _is_safe_regular_file(path: Path) -> bool:
@@ -154,9 +164,10 @@ def assess(root_value: str | Path, public_key_value: str | Path) -> Assessment |
         result.checks.append(Check("manifest_format", "critical", f"cannot parse manifest: {exc}"))
         return result
 
-    if not isinstance(document, dict) or document.get("format") != 1:
+    if not isinstance(document, dict) or document.get("format") not in {1, 2}:
         result.checks.append(Check("manifest_format", "critical", "unsupported manifest format"))
         return result
+    manifest_format = document["format"]
     entries = document.get("files")
     if not isinstance(entries, list) or not entries:
         result.checks.append(Check("manifest_format", "critical", "manifest has no file entries"))
@@ -165,6 +176,40 @@ def assess(root_value: str | Path, public_key_value: str | Path) -> Assessment |
     critical_failures = 0
     degraded_failures = 0
     seen: set[str] = set()
+    inventory_roots: list[Path] = []
+    mutable_paths: set[str] = set()
+    if manifest_format == 2:
+        raw_roots = document.get("inventory_roots")
+        raw_mutable = document.get("mutable_paths", [])
+        if (not isinstance(raw_roots, list) or not raw_roots
+                or not isinstance(raw_mutable, list)):
+            result.checks.append(Check("inventory_format", "critical",
+                                      "format 2 requires non-empty inventory_roots and a mutable_paths list"))
+            return result
+        for raw in raw_roots:
+            rel = _safe_manifest_path(raw) if isinstance(raw, str) else None
+            if rel is None or not _is_safe_directory(root / rel):
+                result.checks.append(Check("inventory_root", "critical",
+                                          f"invalid, missing, or unsafe inventory root: {raw!r}"))
+                critical_failures += 1
+            else:
+                inventory_roots.append(rel)
+        for raw in raw_mutable:
+            rel = _safe_manifest_path(raw) if isinstance(raw, str) else None
+            if rel is None:
+                result.checks.append(Check("mutable_path", "critical",
+                                          f"invalid mutable path: {raw!r}"))
+                critical_failures += 1
+            else:
+                mutable_paths.add(rel.as_posix())
+        root_names = [p.as_posix() for p in inventory_roots]
+        for i, name in enumerate(root_names):
+            if any(name.startswith(other + "/") or other.startswith(name + "/")
+                   for other in root_names[i + 1:]):
+                result.checks.append(Check("inventory_roots", "critical",
+                                          "inventory roots must not overlap"))
+                critical_failures += 1
+                break
     for entry in entries:
         if not isinstance(entry, dict):
             result.checks.append(Check("manifest_entry", "critical", "malformed file entry"))
@@ -222,6 +267,46 @@ def assess(root_value: str | Path, public_key_value: str | Path) -> Assessment |
             critical_failures += 1
         elif result.checks[-1].status == "degraded":
             degraded_failures += 1
+
+    if manifest_format == 2 and inventory_roots:
+        # Closed-world check: every regular file under protected roots must be
+        # listed in the signed manifest or explicitly declared mutable.
+        for inventory_root in inventory_roots:
+            base = root / inventory_root
+            for current, dirnames, filenames in os.walk(base, topdown=True, followlinks=False):
+                current_path = Path(current)
+                for dirname in list(dirnames):
+                    candidate = current_path / dirname
+                    try:
+                        mode = candidate.lstat().st_mode
+                    except OSError:
+                        mode = 0
+                    if not stat.S_ISDIR(mode):
+                        result.checks.append(Check(candidate.relative_to(root).as_posix(),
+                                                   "critical", "unexpected symlink or non-directory in protected inventory"))
+                        critical_failures += 1
+                        dirnames.remove(dirname)
+                for filename in filenames:
+                    candidate = current_path / filename
+                    rel_name = candidate.relative_to(root).as_posix()
+                    try:
+                        mode = candidate.lstat().st_mode
+                    except OSError:
+                        mode = 0
+                    if not stat.S_ISREG(mode):
+                        result.checks.append(Check(rel_name, "critical",
+                                                   "symlink or non-regular file in protected inventory"))
+                        critical_failures += 1
+                    elif rel_name not in seen and rel_name not in mutable_paths:
+                        result.checks.append(Check(rel_name, "critical",
+                                                   "unexpected unlisted file in protected inventory"))
+                        critical_failures += 1
+        result.checks.append(Check("closed_world_inventory", "ok",
+                                   "protected inventory roots contain no unlisted files"))
+    else:
+        result.checks.append(Check("closed_world_inventory", "degraded",
+                                   "format 1 manifest cannot detect unexpected files"))
+        degraded_failures += 1
 
     if critical_failures:
         result.status = "critical"
