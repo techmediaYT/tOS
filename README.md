@@ -6,6 +6,7 @@ This repository contains the tOS project entry point and recovery tooling.
 
 - [tOSERK scanner prototype](tools/toserkscan.py) — read-only signed-manifest assessment; it rejects symlinked trust paths and non-canonical manifest paths. It is not a production trust system.
 - [Recovery implementation status](docs/RECOVERY_IMPLEMENTATION_STATUS.md) — audited implemented, missing, and unverified recovery components.
+- [tOSERK manifest format 2](docs/TOserk_MANIFEST_V2.md) — closed-world signed inventory rules and transition behavior.
 - [techBrute native C++ utility](tools/techbrute/) — block-device inventory, SMART diagnostics, resumable raw imaging, partition/filesystem inspection, structure-aware filesystem recovery, signature-based carving, and an initial Qt 6 graphical workspace. No Python runtime is used by techBrute.
 
 ## Full setup (Debian / Ubuntu)
