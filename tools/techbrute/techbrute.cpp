@@ -286,17 +286,17 @@ static std::string broker_request_response(const std::string& port,const std::st
     char response[1024]{};const ssize_t n=recv(fd,response,sizeof(response)-1,0);close(fd);
     return n>0?std::string(response,static_cast<size_t>(n)):std::string{};
 }
-static int command_monitored(const std::vector<std::string>& args,const std::string& sourcePath,const std::string& expectedUsbId,const std::string& usbPortPath,bool testVirtualSource) {
+static int command_monitored(const std::vector<std::string>& args,const std::string& sourcePath,const std::string& expectedUsbId,const std::string& usbPortPath,bool testVirtualSource,bool assumeRisk=false) {
     const std::string usbPortToken=fs::path(usbPortPath).filename().string();
     const std::string imagePath=args.size()>=5 ? args[4] : std::string{};
     auto logMonitorEvent=[&](const std::string& message) { append_monitor_event(imagePath,message); };
-    const int powerFd=open_power_event_socket();
-    if(powerFd<0 && !testVirtualSource) {
+    const int powerFd=assumeRisk ? -1 : open_power_event_socket();
+    if(powerFd<0 && !testVirtualSource && !assumeRisk) {
         std::cerr<<"CRITICAL: techPowerDetector is unavailable or its event socket is already owned. Electrical safety telemetry is required before imaging.\n";
         return 125;
     }
     auto lastPowerHeartbeat=std::chrono::steady_clock::now();
-    if(!testVirtualSource) {
+    if(!testVirtualSource && !assumeRisk) {
         if(usbPortToken.empty()) { close(powerFd); unlink("/run/techbrute/techpowerdetector.sock"); std::cerr<<"CRITICAL: USB port identity is unavailable; techPowerDetector cannot be correlated to this source.\n"; return 125; }
         bool ready=false;
         const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
@@ -339,6 +339,14 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
             return 125;
         }
         lastPowerHeartbeat=std::chrono::steady_clock::now();
+    }
+    if(!testVirtualSource && assumeRisk) {
+        const std::string brokerStatus=broker_request_response(usbPortToken,"STATUS");
+        if(brokerStatus.rfind("STATUS SAFE",0)!=0) {
+            std::cerr<<"CRITICAL: techPortBroker independently refused unsafe/unverified port state. The override cannot bypass broker hardware interlocks.\n";
+            return 125;
+        }
+        std::cerr<<"EXTREME RISK OVERRIDE: techBrute telemetry, heartbeat, kernel-fault, disconnect, and identity stops are disabled; broker hardware interlocks remain active.\n";
     }
     pid_t pid=fork();
     if(pid<0) { if(powerFd>=0) { close(powerFd); unlink("/run/techbrute/techpowerdetector.sock"); } return 127; }
@@ -385,6 +393,7 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
             return childStatus;
         }
         if(done<0 && errno!=EINTR) { if(kmsgFd>=0) close(kmsgFd); if(powerFd>=0) { close(powerFd); unlink("/run/techbrute/techpowerdetector.sock"); } return 128; }
+        if(!assumeRisk) {
         if(powerFd>=0) {
             pollfd pfd{powerFd,POLLIN,0};
             if(poll(&pfd,1,0)>0 && (pfd.revents&POLLIN)) {
@@ -454,6 +463,7 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
             if(probeStatus!=0)
                 return stopForDeviceFailure("DEVICE MAY HAVE FAILED — DEVICE NOT RESPONDING. The block node exists, but a bounded storage-control request failed or timed out; permanent failure is not yet confirmed.");
             nextBlockProbe=now+std::chrono::seconds(5);
+        }
         }
         usleep(100000);
     }
@@ -718,7 +728,7 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
     const Device& monitoredPhysical=testVirtualSource ? src : physical_device(src,ds);
     const std::string monitoredUsbId=usb_hardware_identity(monitoredPhysical,testVirtualSource).value();
     const std::string usbPortPath=usb_sysfs_device_path(monitoredPhysical).string();
-    int rc=command_monitored({"ddrescue","--force","--no-scrape",src.path,out.string(),map.string()},src.path,monitoredUsbId,usbPortPath,testVirtualSource);
+    int rc=command_monitored({"ddrescue","--force","--no-scrape",src.path,out.string(),map.string()},src.path,monitoredUsbId,usbPortPath,testVirtualSource,assumeRisk);
     if(rc!=0) { std::cerr<<"Initial pass stopped with status "<<rc<<". Re-run the same command to resume from the mapfile.\n"; return rc; }
     std::cout<<"Initial pass complete. The mapfile is retained for resumable follow-up.\n";
     auto after=testVirtualSource ? std::optional<bool>{} : smart_health(physical_device(src,ds).path);
@@ -728,7 +738,7 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
         auto beforeRetry=testVirtualSource ? std::optional<bool>{} : smart_health(physical_device(src,ds).path);
         if(beforeRetry && !*beforeRetry && !assumeRisk) { std::cerr<<"Retry cancelled: source SMART health is failing. Preserve the current image and mapfile. Use --assume-risk to override.\n"; return 3; }
         if(beforeRetry && !*beforeRetry && assumeRisk) std::cerr<<"EXTREME RISK OVERRIDE: retrying despite failing source SMART health.\n";
-        int rr=command_monitored({"ddrescue","-d","--force","--retry-passes=3",src.path,out.string(),map.string()},src.path,monitoredUsbId,usbPortPath,testVirtualSource);
+        int rr=command_monitored({"ddrescue","-d","--force","--retry-passes=3",src.path,out.string(),map.string()},src.path,monitoredUsbId,usbPortPath,testVirtualSource,assumeRisk);
         if(rr!=0) { std::cerr<<"Retry phase stopped with status "<<rr<<"; rerun to resume.\n"; return rr; }
     } else std::cout<<"Retry phase skipped. You can resume later with the same source, image, and mapfile.\n";
     return 0;
