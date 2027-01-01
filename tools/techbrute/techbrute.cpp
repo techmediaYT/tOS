@@ -625,6 +625,7 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
     if(resumeExisting) {
         if(!fs::is_regular_file(out) || !fs::is_regular_file(map) || !fs::is_regular_file(identity))
             throw std::runtime_error("resume requires the existing image, ddrescue mapfile, and .techbrute-source identity record");
+        if(!assumeRisk) {
         std::map<std::string,std::string> saved;
         std::ifstream meta(identity); std::string line;
         while(std::getline(meta,line)) { auto pos=line.find('='); if(pos!=std::string::npos) saved[line.substr(0,pos)]=line.substr(pos+1); }
@@ -649,9 +650,21 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
         if(!same("size",physical.size) || !stableIdentityMatches)
             throw std::runtime_error("REFUSED: source identity does not match the device recorded when this image was created");
         std::cout<<"Verified source identity against saved image metadata. Resuming existing ddrescue map.\\n";
+        } else {
+            std::cerr<<"EXTREME RISK OVERRIDE: USB and stable source-identity comparisons are disabled for this resume.\\n";
+        }
     } else {
-        if(fs::exists(out) || fs::exists(map) || fs::exists(identity))
-            throw std::runtime_error("refusing to overwrite an existing image, mapfile, or source identity record");
+        if(fs::exists(out) || fs::exists(map) || fs::exists(identity)) {
+            if(!assumeRisk) throw std::runtime_error("refusing to overwrite an existing image, mapfile, or source identity record");
+            std::cerr<<"EXTREME RISK OVERRIDE: deleting existing image, mapfile, and source identity before starting a new acquisition.\\n";
+            std::error_code removeError;
+            for(const auto& existing:{out,map,identity}) {
+                removeError.clear();
+                if(fs::exists(existing) && !fs::remove(existing,removeError))
+                    throw std::runtime_error("cannot replace existing output: "+existing.string());
+                if(removeError) throw std::runtime_error("cannot replace existing output: "+removeError.message());
+            }
+        }
     }
     struct stat ss{}, ps{};
     if(stat(src.path.c_str(),&ss)!=0 || stat(parent.c_str(),&ps)!=0) throw std::runtime_error("cannot stat source or destination");
@@ -671,8 +684,10 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
         if(srcRoot==dstRoot) throw std::runtime_error("REFUSED: source and destination resolve to the same physical disk");
         for(const auto& d:ds) {
             if(d.type!="disk" && d.type!="part") continue;
-            if(root_disk(d,ds)==srcRoot && !d.mounts.empty())
-                throw std::runtime_error("REFUSED: source disk or one of its partitions is mounted/in use ("+d.path+"). Boot tOS Live/tOSERK and retry with the source unmounted.");
+            if(root_disk(d,ds)==srcRoot && !d.mounts.empty()) {
+                if(!assumeRisk) throw std::runtime_error("REFUSED: source disk or one of its partitions is mounted/in use ("+d.path+"). Boot tOS Live/tOSERK and retry with the source unmounted.");
+                std::cerr<<"EXTREME RISK OVERRIDE: source partition is mounted/in use: "<<d.path<<"\\n";
+            }
         }
     }
     auto dh=testVirtualSource ? std::optional<bool>{} : smart_health(physical_device(*destDev,ds).path);
@@ -1144,8 +1159,12 @@ static int prepare_session(const std::string& sourcePath,const std::string& reco
     fs::create_directories(session/"Reports",ec); if(ec) throw std::runtime_error("cannot create Reports directory: "+ec.message());
     std::cout<<"Recovery session prepared: "<<session<<"\n";
     for(const auto& reportPath:{session/"Reports"/"DeviceReport.txt",session/"Reports"/"PartitionMap.txt",session/"Logs"/"Detection.txt"}) {
-        if(fs::exists(reportPath))
-            throw std::runtime_error("refusing to overwrite existing session report: "+reportPath.string()+"; choose a fresh dated session root or archive the previous session");
+        if(fs::exists(reportPath)) {
+            if(!assumeRisk) throw std::runtime_error("refusing to overwrite existing session report: "+reportPath.string()+"; choose a fresh dated session root or archive the previous session");
+            std::error_code removeError;
+            if(!fs::remove(reportPath,removeError) || removeError) throw std::runtime_error("cannot replace existing session report: "+reportPath.string());
+            std::cerr<<"EXTREME RISK OVERRIDE: replaced existing session report "<<reportPath<<"\\n";
+        }
     }
     std::ofstream deviceReport(session/"Reports"/"DeviceReport.txt");
     if(!deviceReport) throw std::runtime_error("cannot create DeviceReport.txt");
