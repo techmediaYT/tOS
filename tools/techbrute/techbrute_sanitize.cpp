@@ -218,7 +218,8 @@ int sanitize(int argc,char**argv){
  else if(tran=="sata"||tran=="ata"){start=run({"hdparm","--yes-i-know-what-i-am-doing",chosen=="crypto"?"--sanitize-crypto-scramble":"--sanitize-block-erase",dev.string()});if(start.rc)throw std::runtime_error("ATA sanitize command failed: "+start.out);std::cout<<start.out;wait_ata(dev.string());}
  else{start=run({"sg_sanitize",chosen=="crypto"?"--crypto":"--block","--quick","--wait","--verbose",dev.string()});if(start.rc)throw std::runtime_error("SCSI SANITIZE command failed or did not complete successfully: "+start.out);std::cout<<start.out<<"SCSI SANITIZE command reports completion.\n";}
  std::cout<<"SANITIZE SUCCESS: controller reports completion. Drive left unpartitioned/unformatted. This is not an independent forensic certification of every physical cell.\n";
- if(autoDisconnect) post_sanitize_disconnect(dev,tran);\n else std::cout<<"Automatic disconnection was not enabled; use the operating system safe-removal procedure when ready.\n";
+ if(autoDisconnect) post_sanitize_disconnect(dev,tran);
+ else std::cout<<"Automatic disconnection was not enabled; use the operating system safe-removal procedure when ready.\n";
  return 0;
 }
 }
