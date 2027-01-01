@@ -3,6 +3,7 @@
 #include <pwd.h>
 #include <shadow.h>
 #include <unistd.h>
+#include <termios.h>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -19,7 +20,14 @@ inline int pam_conversation(int count,const pam_message **messages,pam_response 
   const int style=messages[i]->msg_style;
   if(style==PAM_PROMPT_ECHO_OFF) {
    std::cerr<<(messages[i]->msg?messages[i]->msg:"Password: ")<<std::flush;
-   std::string secret;if(!std::getline(std::cin,secret)){free(reply);return PAM_CONV_ERR;}
+   termios oldState{}, hiddenState{}; bool echoDisabled=false;
+   if(isatty(STDIN_FILENO) && tcgetattr(STDIN_FILENO,&oldState)==0) {
+    hiddenState=oldState; hiddenState.c_lflag &= static_cast<tcflag_t>(~ECHO);
+    echoDisabled=(tcsetattr(STDIN_FILENO,TCSAFLUSH,&hiddenState)==0);
+   }
+   std::string secret; const bool readOk=static_cast<bool>(std::getline(std::cin,secret));
+   if(echoDisabled) { (void)tcsetattr(STDIN_FILENO,TCSAFLUSH,&oldState); std::cerr<<"\\n"; }
+   if(!readOk){if(!secret.empty())explicit_bzero(secret.data(),secret.size());free(reply);return PAM_CONV_ERR;}
    reply[i].resp=strdup(secret.c_str());if(!secret.empty())explicit_bzero(secret.data(),secret.size());
    if(!reply[i].resp){free(reply);return PAM_BUF_ERR;}
   } else if(style==PAM_PROMPT_ECHO_ON) {

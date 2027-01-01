@@ -10,6 +10,7 @@ cmake = (root / "tools/techbrute/CMakeLists.txt").read_text()
 assert '--assume-risk' in cli and 'authorize_assume_risk()' in cli
 assert 'I understand the risks of this operation' in auth
 assert 'pam_authenticate' in auth and 'pam_acct_mgmt' in auth
+assert 'termios' in auth and 'ECHO' in auth
 assert 'authenticate_account(user->pw_name)' in auth
 assert 'authenticate_account("root")' in auth
 assert 'root_password_is_usable()' in auth
