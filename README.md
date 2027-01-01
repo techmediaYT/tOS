@@ -4,7 +4,7 @@ This repository contains the tOS project entry point and recovery tooling.
 
 ## Current implementation
 
-- [tOSERK scanner prototype](tools/toserkscan.py) — read-only block-device discovery of supported GNU/Linux filesystems (`--scan-disks`), distro and tDE detection, and signed tOS integrity assessment. Temporary mounts use filesystem-specific read-only/no-replay options and are unmounted after inspection. It does not repair or reinstall anything.
+- [native C++ tOSERK scanner](tools/toserkscan/) — read-only block-device discovery of supported GNU/Linux filesystems (`--scan-disks`), distro and tDE detection, and signed tOS integrity assessment. Temporary mounts use filesystem-specific read-only/no-replay options and are unmounted after inspection. It does not repair or reinstall anything.
 - [Recovery implementation status](docs/RECOVERY_IMPLEMENTATION_STATUS.md) — audited implemented, missing, and unverified recovery components.
 - [tOSERK manifest format 2](docs/TOserk_MANIFEST_V2.md) — closed-world signed inventory rules and transition behavior.
 - [Signed manifest generator](tools/toserkscan-manifest) — Bash release tool that creates and signs format-2 inventories without copying the private key.
@@ -27,6 +27,8 @@ sudo apt install -y nvme-cli
 
 # 3. Optional: signed tOS release-manifest generation (release engineering only)
 sudo apt install -y jq
+# Native tOSERK scanner build dependency
+sudo apt install -y cmake g++ qt6-base-dev
 # The private signing key must be stored outside the repository and target root.
 # See docs/TOserk_MANIFEST_V2.md before generating any release manifest.
 
@@ -64,22 +66,30 @@ sudo techBrute -g
 
 ## tOSERK disk discovery
 
-Run from trusted tOSERK media as root. The scan enumerates block devices and partitions with \`lsblk\`, inspects already-mounted filesystems, and temporarily mounts supported unmounted filesystems read-only to find GNU/Linux roots, tOS, and tDE.
+The scanner is a compiled **C++17 / Qt 6 Core** executable. Build and install it from trusted tOSERK media or the source tree:
 
 \`\`\`bash
+cmake -S tools/toserkscan -B build/toserkscan -DCMAKE_BUILD_TYPE=Release
+cmake --build build/toserkscan --parallel
+sudo cmake --install build/toserkscan
+
 # Human-readable inventory
-sudo python3 tools/toserkscan.py --scan-disks
+sudo toserkscan --scan-disks
 
 # Machine-readable inventory for the tOSERK UI
-sudo python3 tools/toserkscan.py --scan-disks --json
+sudo toserkscan --scan-disks --json
 
-# Scan only filesystems already mounted by the trusted environment
-sudo python3 tools/toserkscan.py --discover-mounted
+# Identify a specific already-mounted root (diagnostic/testing)
+toserkscan --identify-root /mnt/candidate --json
 \`\`\`
 
-The scanner recognizes tDE using the official baked-image marker and installed \`techcompositor.desktop\` session entries. A lone \`techconfig\` binary is not enough to claim tDE is installed. It identifies other GNU/Linux distributions through \`/etc/os-release\` or \`/usr/lib/os-release\`. **Reinstall is marked available only for tOS; every other distribution explicitly reports “Reinstall unavailable” and is never selected for tOS reinstall.** This is a discovery result, not authorization to overwrite a tOS installation.
+The scanner enumerates block devices and partitions with \`lsblk\`, inspects already-mounted filesystems, and temporarily mounts supported unmounted filesystems read-only to find GNU/Linux roots, tOS, and tDE. It recognizes tDE using the official baked-image marker and installed \`techcompositor.desktop\` session entries. A lone \`techconfig\` binary is not enough to claim tDE is installed. It identifies other GNU/Linux distributions through \`/etc/os-release\` or \`/usr/lib/os-release\`.
 
-Disk scanning requires root and util-linux (\`lsblk\`, \`mount\`, \`umount\`), already included in the required package list above. Supported filesystems are ext2/3/4, XFS, Btrfs, FAT/VFAT, exFAT, and NTFS. Encrypted LUKS containers are not unlocked, swap and unknown filesystems are skipped, and unsupported or unreadable volumes are reported as warnings. Filesystem-specific options disable journal replay/recovery where supported. This is still a kernel filesystem parser handling untrusted media, so use trusted recovery media and do not treat a successful scan as proof that a disk is safe.
+**Reinstall is marked available only for tOS; every other distribution explicitly reports “Reinstall unavailable”.** Detection does not authorize or start a reinstall.
+
+Disk scanning requires root and util-linux (\`lsblk\`, \`mount\`, \`umount\`, \`findmnt\`). Supported filesystems are ext2/3/4, XFS, Btrfs, FAT/VFAT, exFAT, and NTFS. Encrypted LUKS containers are not unlocked, swap and unknown filesystems are skipped, and unsupported or unreadable volumes are reported as warnings. Filesystem-specific options disable journal replay/recovery where supported. The scanner verifies the temporary mount is read-only before reading it and attempts to unmount it after inspection.
+
+The scanner is built with Qt 6 Core. Runtime dependencies include Qt 6 Core, OpenSSL CLI for signature verification, and util-linux. No Python runtime is required by the scanner.
 
 ## Commands
 
