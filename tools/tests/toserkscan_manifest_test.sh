@@ -84,6 +84,14 @@ expect_critical '.integrity_status == "critical"'
 rm "$root/usr/lib/tos/integrity.manifest.sig"
 mv "$root/usr/lib/tos/integrity.manifest.sig.real" "$root/usr/lib/tos/integrity.manifest.sig"
 
+# The externally supplied trust key must also be a regular non-symlink file.
+mv "$keys/release-public.pem" "$keys/release-public.real"
+ln -s release-public.real "$keys/release-public.pem"
+expect_critical '.integrity_status == "critical" and
+                  any(.integrity_checks[]; .name == "manifest_trust" and .status == "critical")'
+rm "$keys/release-public.pem"
+mv "$keys/release-public.real" "$keys/release-public.pem"
+
 # An unlisted symlinked directory inside a protected inventory root is critical.
 mkdir -p "$tmp/outside-inventory"
 printf 'outside\\n' > "$tmp/outside-inventory/unlisted"
