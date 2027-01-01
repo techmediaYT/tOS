@@ -274,11 +274,17 @@ class ToserkscanTests(unittest.TestCase):
         payload = self.root / "protected/core.bin"
         payload.parent.mkdir()
         payload.write_bytes(b"trusted")
+        mutable = self.root / "protected/runtime-state"
+        mutable.write_bytes(b"state")
         self.write_v2_manifest([{
             "path": "protected/core.bin",
             "sha256": hashlib.sha256(b"trusted").hexdigest(),
             "critical": True,
-        }], ["protected/core.bin"])
+        }, {
+            "path": "protected/runtime-state",
+            "sha256": hashlib.sha256(b"state").hexdigest(),
+            "critical": False,
+        }], ["protected/runtime-state"])
         result = assess(self.root, self.key)
         self.assertEqual(result.status, "critical")
         self.assertTrue(any("mutable path must not also appear" in c.detail for c in result.checks))
