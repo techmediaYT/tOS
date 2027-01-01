@@ -20,7 +20,7 @@ This file separates code that exists in the repository from the target architect
 - `tools/toserkscan-manifest`: Bash release helper that generates a format-2 closed-world inventory, verifies the supplied public/private key pair matches, enforces private-key file permissions, rejects symlinks/special files and missing critical files, and creates a detached OpenSSL signature. It never copies the private key.
 - Unit tests cover signature/hash behavior and symlink/path rejection cases.
 - A GitHub Actions workflow runs scanner unit tests, CLI help, and an integration test that generates a signed format-2 manifest, verifies its signature, assesses the generated candidate as healthy, and rejects symlinks/missing critical files.
-- Latest verified tOSERK scanner workflow: run 527 passed (commit `aba894693553c2abe57bd69cce417c6621ada1ae`).
+- Latest verified tOSERK scanner workflow: run 530 passed (commit `426c44cf501a59550e706c380b001cefdbaf533d`); it includes mounted-filesystem discovery tests.
 
 ## Not implemented or not verified
 
