@@ -35,8 +35,10 @@ sudo techBrute recover /dev/sda
 sudo techBrute sanitize /dev/sdX --method auto --dry-run
 # Destructive: prompts for the exact displayed serial before erasing
 sudo techBrute sanitize /dev/sdX --method auto --execute
-# Two complete controller-native sanitize passes (never permitted on the system drive)
+# Two complete controller-native sanitize passes (never permitted on the system drive; unsupported for partition secure-discard)
 sudo techBrute sanitize /dev/sdX --method auto --multi-pass --execute
+
+`--multi-pass` waits for the first controller-native sanitize to report verified completion before requesting a second full pass. It is rejected for the main/system drive without override and is not supported for partition-only `secure-discard`.
 # Explicit opt-in to broker-mediated USB power-off after verified completion
 sudo techBrute sanitize /dev/sdX --method auto --execute --auto-disconnect
 # Optional extreme-risk override (phrase + invoking-user PAM password + root PAM password if separate)
