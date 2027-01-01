@@ -153,15 +153,15 @@ QString optionsFor(const QString &fs) {
     return options.value(fs.toLower(), {});
 }
 
-bool hashRegularFileNoFollow(const QString &root, const QString &relative,
-                           QByteArray *digest, QString *error) {
+int openRegularAtRootNoFollow(const QString &root, const QString &relative,
+                             QString *error) {
     const QStringList parts = relative.split('/');
-    if (parts.isEmpty()) { if (error) *error = "empty relative path"; return false; }
+    if (parts.isEmpty()) { if (error) *error = "empty relative path"; return -1; }
     int directory = ::open(QFile::encodeName(root).constData(),
                            O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (directory < 0) {
         if (error) *error = QStringLiteral("cannot open trusted root: ") + QString::fromLocal8Bit(std::strerror(errno));
-        return false;
+        return -1;
     }
     for (qsizetype i = 0; i < parts.size(); ++i) {
         const QByteArray component = QFile::encodeName(parts.at(i));
@@ -169,7 +169,7 @@ bool hashRegularFileNoFollow(const QString &root, const QString &relative,
             component.contains('/')) {
             ::close(directory);
             if (error) *error = "unsafe path component";
-            return false;
+            return -1;
         }
         const bool last = (i + 1 == parts.size());
         const int flags = last
@@ -180,7 +180,7 @@ bool hashRegularFileNoFollow(const QString &root, const QString &relative,
         ::close(directory);
         if (next < 0) {
             if (error) *error = QStringLiteral("openat rejected path component: ") + QString::fromLocal8Bit(std::strerror(saved));
-            return false;
+            return -1;
         }
         directory = next;
     }
@@ -189,24 +189,82 @@ bool hashRegularFileNoFollow(const QString &root, const QString &relative,
         const int saved = errno;
         ::close(directory);
         if (error) *error = QStringLiteral("payload is not a regular file: ") + QString::fromLocal8Bit(std::strerror(saved));
+        return -1;
+    }
+    return directory;
+}
+
+bool readDescriptorBounded(int fd, qsizetype maximum, QByteArray *contents,
+                           QString *error) {
+    struct stat st {};
+    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0 ||
+        st.st_size > maximum) {
+        if (error) *error = "input is not a regular file or exceeds the size limit";
         return false;
     }
+    QByteArray bytes;
+    char buffer[65536];
+    for (;;) {
+        const ssize_t count = ::read(fd, buffer, sizeof(buffer));
+        if (count > 0) {
+            if (bytes.size() > maximum - count) {
+                if (error) *error = "input exceeds the size limit";
+                return false;
+            }
+            bytes.append(buffer, static_cast<qsizetype>(count));
+            continue;
+        }
+        if (count == 0) break;
+        if (errno == EINTR) continue;
+        if (error) *error = QStringLiteral("input read failed: ") + QString::fromLocal8Bit(std::strerror(errno));
+        return false;
+    }
+    if (contents) *contents = bytes;
+    return true;
+}
+
+bool readRegularAtRootNoFollow(const QString &root, const QString &relative,
+                               qsizetype maximum, QByteArray *contents,
+                               QString *error) {
+    const int fd = openRegularAtRootNoFollow(root, relative, error);
+    if (fd < 0) return false;
+    const bool ok = readDescriptorBounded(fd, maximum, contents, error);
+    ::close(fd);
+    return ok;
+}
+
+bool readAbsoluteRegularNoFollow(const QString &path, qsizetype maximum,
+                                 QByteArray *contents, QString *error) {
+    const QByteArray encoded = QFile::encodeName(path);
+    const int fd = ::open(encoded.constData(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) {
+        if (error) *error = QStringLiteral("cannot open trusted key without following symlinks: ") + QString::fromLocal8Bit(std::strerror(errno));
+        return false;
+    }
+    const bool ok = readDescriptorBounded(fd, maximum, contents, error);
+    ::close(fd);
+    return ok;
+}
+
+bool hashRegularFileNoFollow(const QString &root, const QString &relative,
+                             QByteArray *digest, QString *error) {
+    const int fd = openRegularAtRootNoFollow(root, relative, error);
+    if (fd < 0) return false;
     QCryptographicHash hash(QCryptographicHash::Sha256);
     char buffer[1024 * 1024];
     for (;;) {
-        const ssize_t count = ::read(directory, buffer, sizeof(buffer));
+        const ssize_t count = ::read(fd, buffer, sizeof(buffer));
         if (count > 0) {
             hash.addData(buffer, static_cast<qsizetype>(count));
             continue;
         }
         if (count == 0) break;
         if (errno == EINTR) continue;
-        const int saved = errno;
-        ::close(directory);
-        if (error) *error = QStringLiteral("payload read failed: ") + QString::fromLocal8Bit(std::strerror(saved));
+        if (error) *error = QStringLiteral("payload read failed: ") + QString::fromLocal8Bit(std::strerror(errno));
+        ::close(fd);
         return false;
     }
-    ::close(directory);
+    ::close(fd);
     if (digest) *digest = hash.result().toHex();
     return true;
 }
@@ -216,28 +274,48 @@ QJsonObject integrityAssessment(const QString &root, const QString &publicKey) {
     auto add = [&checks](const QString &name, const QString &status, const QString &detail) {
         QJsonObject item; item.insert("name", name); item.insert("status", status); item.insert("detail", detail); checks.append(item);
     };
-    const QString manifestPath = root + "/usr/lib/tos/integrity.manifest.json";
-    const QString signaturePath = root + "/usr/lib/tos/integrity.manifest.sig";
-    if (!safeRegular(publicKey) || !safeRelativePath(root, "usr/lib/tos/integrity.manifest.json") ||
-        !safeRelativePath(root, "usr/lib/tos/integrity.manifest.sig") ||
-        !safeRegular(manifestPath) || !safeRegular(signaturePath)) {
-        add("manifest_trust", "critical", "trusted public key, manifest, or detached signature is missing or unsafe");
+    const QString manifestRelative = QStringLiteral("usr/lib/tos/integrity.manifest.json");
+    const QString signatureRelative = QStringLiteral("usr/lib/tos/integrity.manifest.sig");
+    QByteArray publicKeyBytes, manifestBytes, signatureBytes;
+    QString inputError;
+    const QFileInfo keyInfo(publicKey);
+    const QString canonicalKey = keyInfo.canonicalFilePath();
+    if (!keyInfo.isFile() || keyInfo.isSymLink() || canonicalKey.isEmpty() ||
+        !readAbsoluteRegularNoFollow(canonicalKey, 1024 * 1024, &publicKeyBytes, &inputError) ||
+        !readRegularAtRootNoFollow(root, manifestRelative, 16 * 1024 * 1024, &manifestBytes, &inputError) ||
+        !readRegularAtRootNoFollow(root, signatureRelative, 1024 * 1024, &signatureBytes, &inputError)) {
+        add("manifest_trust", "critical", inputError.isEmpty()
+            ? "trusted public key, manifest, or detached signature is missing or unsafe" : inputError);
         return {{"status", "critical"}, {"recommended_mode", "emergency-recovery-diagnostics-only"}, {"checks", checks}};
     }
-    const auto verify = run("openssl", {"dgst", "-sha256", "-verify", publicKey,
-                                        "-signature", signaturePath, manifestPath}, 15000);
+    QTemporaryDir verificationDirectory(QStringLiteral("/run/toserkscan-verify-XXXXXX"));
+    if (!verificationDirectory.isValid()) {
+        add("manifest_trust", "critical", "cannot create private verification workspace");
+        return {{"status", "critical"}, {"recommended_mode", "emergency-recovery-diagnostics-only"}, {"checks", checks}};
+    }
+    const QString keyCopy = verificationDirectory.filePath("trusted.pub");
+    const QString manifestCopy = verificationDirectory.filePath("manifest.json");
+    const QString signatureCopy = verificationDirectory.filePath("manifest.sig");
+    auto writeSnapshot = [](const QString &path, const QByteArray &bytes) {
+        QFile file(path);
+        return file.open(QIODevice::WriteOnly | QIODevice::NewOnly) &&
+               file.write(bytes) == bytes.size() && file.flush();
+    };
+    if (!writeSnapshot(keyCopy, publicKeyBytes) ||
+        !writeSnapshot(manifestCopy, manifestBytes) ||
+        !writeSnapshot(signatureCopy, signatureBytes)) {
+        add("manifest_trust", "critical", "cannot create immutable-input verification snapshots");
+        return {{"status", "critical"}, {"recommended_mode", "emergency-recovery-diagnostics-only"}, {"checks", checks}};
+    }
+    const auto verify = run("openssl", {"dgst", "-sha256", "-verify", keyCopy,
+                                        "-signature", signatureCopy, manifestCopy}, 15000);
     if (verify.code != 0) {
         add("manifest_signature", "critical", verify.error.isEmpty() ? verify.out : verify.error);
         return {{"status", "critical"}, {"recommended_mode", "emergency-recovery-diagnostics-only"}, {"checks", checks}};
     }
     add("manifest_signature", "ok", "manifest signature verified");
-    QFile manifestFile(manifestPath);
-    if (!manifestFile.open(QIODevice::ReadOnly)) {
-        add("manifest", "critical", "manifest cannot be read");
-        return {{"status", "critical"}, {"recommended_mode", "emergency-recovery-diagnostics-only"}, {"checks", checks}};
-    }
     QJsonParseError parseError;
-    const QJsonDocument doc = QJsonDocument::fromJson(manifestFile.readAll(), &parseError);
+    const QJsonDocument doc = QJsonDocument::fromJson(manifestBytes, &parseError);
     if (parseError.error != QJsonParseError::NoError || !doc.isObject() ||
         !doc.object().value("files").isArray()) {
         add("manifest", "critical", "manifest JSON is malformed or has no files array");
