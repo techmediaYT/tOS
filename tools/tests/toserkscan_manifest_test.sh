@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+trap 'status=$?; echo "tOSERK manifest regression test failed at line ${LINENO} (exit ${status})" >&2' ERR
 
 repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
 scanner="${1:?usage: toserkscan_manifest_test.sh /path/to/toserkscan}"
