@@ -6,7 +6,7 @@ p=(root/"tools/techbrute/techbrute_partition_sanitize.cpp").read_text()
 m=(root/"tools/techbrute/techbrute.cpp").read_text()
 c=(root/"tools/techbrute/CMakeLists.txt").read_text()
 assert 'cmd=="sanitize"' in m and 'techbrute_sanitize.cpp' in c and 'techbrute_partition_sanitize.cpp' in c
-for token in ['"nvme","sanitize"', '--sanitize-crypto-scramble', '--sanitize-block-erase', 'crypto_scramble', 'block_erase', 'SANITIZE "+dev.string()+" "+serial', 'bool scsiTransport=', 'sg_opcodes', 'sg_sanitize', 'sg_inq', 'peripheral device type: disk', 'scsi_sanitize_supported', 'std::to_string(sa)', 'SCSI SANITIZE', 'tran=="usb"', 'running system/root device', 'another namespace on this NVMe controller', "running system's NVMe controller ancestry", 'last sanitize operation completed without error', 'ATA reports sanitize completed without error', 'Sanitize Status', 'I understand this will permanently erase all data on this drive', 'sanitize_partition', 'authorize_system_sanitize', 'secure-discard', 'DRIVE COMMUNICATION LOST', 'Cause: ', 'Sanitize completion: UNKNOWN', 'No power-off, reset, re-enumeration, or sanitize retry will be attempted', 'execvp(v[0],v.data())', 'strerror(e)', 'post_sanitize_disconnect(dev,tran)', 'DISABLE_PORT', 'PHYSICAL DRIVE ACCESS REQUIRED', 'Shut the computer down completely']:
+for token in ['"nvme","sanitize"', '--sanitize-crypto-scramble', '--sanitize-block-erase', 'crypto_scramble', 'block_erase', 'SANITIZE "+dev.string()+" "+serial', 'bool scsiTransport=', 'sg_opcodes', 'sg_sanitize', 'sg_inq', 'peripheral device type: disk', 'scsi_sanitize_supported', 'std::to_string(sa)', 'SCSI SANITIZE', 'tran=="usb"', 'running system/root device', 'another namespace on this NVMe controller', "running system's NVMe controller ancestry", 'last sanitize operation completed without error', 'ATA reports sanitize completed without error', 'Sanitize Status', 'I understand this will permanently erase all data on this drive', 'sanitize_partition', 'authorize_system_sanitize', 'secure-discard', 'DRIVE COMMUNICATION LOST', 'Cause: ', 'Sanitize completion: UNKNOWN', 'No power-off, reset, re-enumeration, or sanitize retry will be attempted', 'execvp(v[0],v.data())', 'strerror(e)', 'post_sanitize_disconnect(dev,tran)', 'DISABLE_PORT', 'PHYSICAL DRIVE ACCESS REQUIRED', 'Shut the computer down completely', '--auto-disconnect', 'Automatic USB port power-off: ', 'if(autoDisconnect) post_sanitize_disconnect(dev,tran)']:
  assert token in s, token
 for token in ['BLKSECDISCARD', 'SANITIZE-PARTITION', 'I understand this will permanently erase all data on this partition', 'I understand this will permanently erase the system drive']:
  assert token in p, token
@@ -21,4 +21,10 @@ assert 'systemTarget&&!authorize_system_sanitize(safeMode)' in p
 assert s.index('SANITIZE SUCCESS: controller reports completion') < s.index('post_sanitize_disconnect(dev,tran)')
 assert 'drive_lost(failure_detail(r,"nvme"))' in s
 assert 'drive_lost(failure_detail(r,"hdparm"))' in s
+assert 'bool execute=false,safeMode=false,autoDisconnect=false' in s
+assert 'a=="--auto-disconnect"' in s
+assert 'if(autoDisconnect) post_sanitize_disconnect(dev,tran)' in s
+gui=(root/"tools/techbrute/techbrute-gui.cpp").read_text()
+assert 'autoDisconnect->setChecked(false)' in gui
+assert 'startSanitize(autoDisconnect->isChecked())' in gui
 print("PASS: sanitize paths are capability-gated; executor loss preserves the exact captured cause, pauses with UNKNOWN completion and cannot trigger PM/reset/retry; post-completion disconnect is gated behind verified success.")
