@@ -16,7 +16,8 @@ double val(const std::map<std::string,std::string>& a,const std::string& k) {
 }
 void usage() {
     std::cout << "techbrute-ptemp-plan --erase-at-percent P --seconds-per-percent S --setup-seconds N --copy-seconds N --verify-seconds N --attempt-seconds N --handoff-seconds N\n"
-              << "Planning only; no disk writes or process migration.\n";
+              << "Plans an internal tRE-to-/ptemp copy and handoff. External tOSERK is not copied.\n"
+              << "Timing planner only; it does not perform the copy or handoff.\n";
 }
 }
 int main(int argc,char** argv) {
@@ -44,7 +45,11 @@ int main(int argc,char** argv) {
         const double total=setup+copy+verify+attemptBudget+handoff+margin+handoffLead;
         const double trigger=erase-total/rate;
         std::cout<<std::fixed<<std::setprecision(2)
-                 <<"PTEMP PLAN (ESTIMATE ONLY)\n"
+                 <<"PTEMP PLAN (INTERNAL tRE COPY; ESTIMATE ONLY)\n"
+                 <<"source=internal_tRE\n"
+                 <<"destination=/ptemp\n"
+                 <<"erk_copy=NOT_REQUIRED_EXTERNAL\n"
+                 <<"migration_scope=COMPLETE_tRE_FILESYSTEM_TREE_ONLY\n"
                  <<"attempts=15\n"
                  <<"attempt_budget_seconds="<<attemptBudget<<"\n"
                  <<"setup_seconds="<<setup<<"\n"
@@ -62,7 +67,7 @@ int main(int argc,char** argv) {
             return 2;
         }
         std::cout<<"result=TIMING_WINDOW_CALCULATED_NOT_VERIFIED\n"
-                 <<"action=NO_DISK_WRITES_OR_PROCESS_MIGRATION_PERFORMED\n"
+                 <<"action=NO_COPY_OR_HANDOFF_PERFORMED_BY_PLANNER\n"
                  <<"warning=progress_and_lsblk_do_not_prove_a_safe_LBA_range\n";
         return 0;
     } catch(const std::exception& e) {
