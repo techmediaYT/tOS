@@ -26,11 +26,12 @@ This file separates code that exists in the repository from the target architect
 - GitHub Actions configures and compiles the C++ scanner, runs native identification tests, checks CLI help, and runs the signed-manifest integration test.
 - Native C++ scanner build and tests are pending CI verification.
 
+- `techbrute-ptemp-copy`: separately built C++ filesystem-tree staging helper. It refuses destinations on the same physical disk (using `lsblk` ancestry), refuses destinations nested under the source, skips other mounted filesystems, and verifies copied regular-file bytes, directory presence, and symlink targets. It is not a complete metadata-preserving image, does not create a bootable recovery root, and does not transfer a running kernel or sanitize ownership.
 - `tools/techbrute-ptemp-plan`: native C++ timing-only planner for copying the complete internal tRE filesystem tree to `/ptemp`. It accounts for setup, tRE copy, verification, 15 attempts, handoff duration, a fixed 30-second preparation margin, and a 15-second pre-erasure handoff lead. External tOSERK (ERK) requires no copy because it already runs from independent external media. The planner itself performs no copy, disk writes, or process/service migration.
 
 ## Not implemented or not verified
 
-- Actual complete tRE filesystem-tree copy into `/ptemp`, controller-verified completed-LBA tracking, safe same-device writes, recovery initramfs/root handoff, sanitize-operation ownership transfer, and delayed `/ptemp` partition sanitization after the second RE/ERK shuts down. External ERK copy is intentionally not required.
+- Actual metadata-complete tRE filesystem-tree copy into `/ptemp`, controller-verified completed-LBA tracking, safe same-device writes, recovery initramfs/root handoff, sanitize-operation ownership transfer, and delayed `/ptemp` partition sanitization after the second RE/ERK shuts down. External ERK copy is intentionally not required.
 - A bootable tRE partition, independent kernel/initramfs, boot entry, automatic escalation, or recovery compositor.
 - Installer support for creating, sizing, mounting, protecting, or rebuilding /techRecovery.
 - A tRDE desktop session or recovery-specific techConsole / techconfig -g integration.

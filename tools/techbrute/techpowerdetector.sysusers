@@ -1,4 +1,0 @@
-# Create a dedicated unprivileged identity for electrical telemetry.
-g techport -
-u techpowerdetector - "tOS USB electrical telemetry" /nonexistent
-m techpowerdetector techport
