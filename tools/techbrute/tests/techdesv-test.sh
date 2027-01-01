@@ -34,4 +34,8 @@ if PATH="$tmp/bin:$PATH" "$bin" desv-assess --disk /dev/fake0 --required-bytes 1
     echo "expected mutually exclusive sizing arguments to fail" >&2
     exit 1
 fi
+if "$bin" desv-assess --disk /dev/fake0 --required-bytes 0 >/dev/null 2>&1; then
+    echo "expected missing disk argument to fail" >&2
+    exit 1
+fi
 echo "techDESV tests passed"
