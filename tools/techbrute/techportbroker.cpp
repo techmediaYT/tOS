@@ -3,14 +3,12 @@
 // sensors and uses standard USB hub class requests when individual switching
 // is positively advertised by the hub descriptor.
 #include "techportbroker_hardware.h"
+#include "techportbroker_sensors.h"
 #include <cerrno>
 #include <csignal>
 #include <cstring>
-#include <filesystem>
-#include <fstream>
 #include <iostream>
 #include <map>
-#include <sstream>
 #include <string>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -59,107 +57,8 @@ static void load_faults(std::map<std::string,std::string>& faults) {
     std::string port,event;
     while(in>>port>>event) if(valid_port(port)) faults[port]=event;
 }
-static std::string trim(std::string value) {
-    const auto first=value.find_first_not_of(" \t\r\n");
-    if(first==std::string::npos) return {};
-    const auto last=value.find_last_not_of(" \t\r\n");
-    return value.substr(first,last-first+1);
-}
-struct SensorConfig {
-    std::string outgoing_voltage, outgoing_current, incoming_voltage, incoming_current, short_flag;
-    long long min_outgoing_voltage=0, max_outgoing_voltage=0, max_outgoing_current=0;
-    long long min_incoming_voltage=0, max_incoming_voltage=0, max_incoming_current=0;
-};
-static bool load_sensor_config(const std::string& port, SensorConfig& cfg, std::string& error) {
-    struct stat st{};
-    if(lstat(kConfig,&st)!=0 || !S_ISREG(st.st_mode) || S_ISLNK(st.st_mode) ||
-       st.st_uid!=0 || (st.st_mode & 0022)!=0) {
-        error="root-owned, non-writable /etc/techpowerdetector.conf is unavailable";
-        return false;
-    }
-    std::ifstream in(kConfig);
-    if(!in){error="cannot read independent sensor configuration";return false;}
-    const std::string wanted="[port "+port+"]";
-    bool selected=false;
-    std::map<std::string,std::string> values;
-    std::string line;
-    while(std::getline(in,line)) {
-        line=trim(line);
-        if(line.empty()||line[0]=='#'||line[0]==';') continue;
-        if(line.front()=='['&&line.back()==']') {
-            selected=(line==wanted);
-            continue;
-        }
-        if(!selected) continue;
-        const auto equals=line.find('=');
-        if(equals==std::string::npos) continue;
-        values[trim(line.substr(0,equals))]=trim(line.substr(equals+1));
-    }
-    auto get=[&](const char* key)->std::string {
-        auto it=values.find(key); return it==values.end()?std::string{}:it->second;
-    };
-    auto number=[&](const char* key,long long& out)->bool {
-        const std::string v=get(key);
-        if(v.empty()) return false;
-        try { size_t used=0; out=std::stoll(v,&used); return used==v.size() && out>=0; }
-        catch(...) { return false; }
-    };
-    cfg.outgoing_voltage=get("outgoing_voltage_mv");
-    cfg.outgoing_current=get("outgoing_current_ma");
-    cfg.incoming_voltage=get("incoming_voltage_mv");
-    cfg.incoming_current=get("incoming_current_ma");
-    cfg.short_flag=get("short_circuit_status");
-    if(!selected || cfg.outgoing_voltage.empty() || cfg.outgoing_current.empty() ||
-       cfg.incoming_voltage.empty() || cfg.incoming_current.empty() ||
-       !number("min_outgoing_voltage_mv",cfg.min_outgoing_voltage) ||
-       !number("max_outgoing_voltage_mv",cfg.max_outgoing_voltage) ||
-       !number("max_outgoing_current_ma",cfg.max_outgoing_current) ||
-       !number("min_incoming_voltage_mv",cfg.min_incoming_voltage) ||
-       !number("max_incoming_voltage_mv",cfg.max_incoming_voltage) ||
-       !number("max_incoming_current_ma",cfg.max_incoming_current) ||
-       cfg.min_outgoing_voltage<=0 || cfg.min_incoming_voltage<=0 ||
-       cfg.max_outgoing_voltage<cfg.min_outgoing_voltage ||
-       cfg.max_incoming_voltage<cfg.min_incoming_voltage ||
-       cfg.max_outgoing_current<=0 || cfg.max_incoming_current<=0) {
-        error="complete, calibrated per-port sensor configuration is missing or invalid";
-        return false;
-    }
-    return true;
-}
-static bool read_sysfs_number(const std::string& path,long long& value,std::string& error) {
-    std::error_code ec;
-    const fs::path canonical=fs::canonical(path,ec);
-    if(ec || canonical.string().rfind("/sys/",0)!=0 || !fs::is_regular_file(canonical)) {
-        error="configured sensor path is not a regular file beneath /sys";
-        return false;
-    }
-    std::ifstream in(canonical);
-    if(!(in>>value)){error="configured sensor value is unreadable or non-numeric";return false;}
-    std::string extra;
-    if(in>>extra){error="configured sensor value contains trailing data";return false;}
-    return true;
-}
 static bool sensors_safe(const std::string& port,bool allow_unpowered,std::string& error) {
-    SensorConfig cfg;
-    if(!load_sensor_config(port,cfg,error)) return false;
-    long long ov=0,oc=0,iv=0,ic=0;
-    if(!read_sysfs_number(cfg.outgoing_voltage,ov,error) ||
-       !read_sysfs_number(cfg.outgoing_current,oc,error) ||
-       !read_sysfs_number(cfg.incoming_voltage,iv,error) ||
-       !read_sysfs_number(cfg.incoming_current,ic,error)) return false;
-    if((!allow_unpowered && ov<cfg.min_outgoing_voltage) ||
-       ov>cfg.max_outgoing_voltage || oc>cfg.max_outgoing_current ||
-       iv<cfg.min_incoming_voltage || iv>cfg.max_incoming_voltage ||
-       ic>cfg.max_incoming_current) {
-        error="independent per-port voltage/current readings are outside configured safety limits";
-        return false;
-    }
-    if(!cfg.short_flag.empty()) {
-        long long asserted=0;
-        if(!read_sysfs_number(cfg.short_flag,asserted,error)) return false;
-        if(asserted!=0){error="hardware short-circuit flag is asserted";return false;}
-    }
-    return true;
+    return techport::independent_sensors_safe(kConfig,port,allow_unpowered,"/sys",error);
 }
 static bool resolve_backend(const std::string& port,techport::UsbPortInfo& info,std::string& error) {
     const char* test_mode=std::getenv("TECHPORTBROKER_TEST_MODE");
