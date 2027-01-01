@@ -24,7 +24,7 @@ grep -q 'capacity_fit=YES' "$tmp/fit.out"
 grep -q 'sanitize_completion_state=UNVERIFIED_BY_PARTITION_MAP' "$tmp/fit.out"
 grep -q 'write_authorized=NO' "$tmp/fit.out"
 set +e
-PATH="$tmp/bin:$PATH" "$bin" desv-assess --disk /dev/fake0 --required-bytes 14680064 >"$tmp/no-fit.out" 2>&1
+PATH="$tmp/bin:$PATH" "$bin" desv-assess --disk /dev/fake0 --required-bytes 14680065 >"$tmp/no-fit.out" 2>&1
 no_fit_rc=$?
 set -e
 [ "$no_fit_rc" -eq 2 ]
