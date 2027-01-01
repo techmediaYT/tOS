@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tools.toserkscan import assess, discover_mounted_roots
+from tools.toserkscan import assess, discover_mounted_roots, identify_installation
 
 
 class ToserkscanTests(unittest.TestCase):
@@ -43,6 +43,47 @@ class ToserkscanTests(unittest.TestCase):
             stdout = "Verified OK"
             stderr = ""
         return Result()
+
+
+    def test_detects_external_gnu_linux_and_disables_reinstall(self):
+        (self.root / "etc/os-release").write_text(
+            'ID=ubuntu\nNAME="Ubuntu"\nPRETTY_NAME="Ubuntu 26.04 LTS"\n'
+        )
+        result = identify_installation(self.root)
+        self.assertIsNotNone(result)
+        self.assertEqual(result["distribution_id"], "ubuntu")
+        self.assertFalse(result["is_tos"])
+        self.assertFalse(result["reinstall_available"])
+        self.assertIn("Reinstall unavailable", result["reinstall_message"])
+
+    def test_detects_tde_baked_marker_on_non_tos_linux(self):
+        (self.root / "etc/os-release").write_text('ID=fedora\nNAME="Fedora Linux"\n')
+        marker = self.root / "var/lib/techde-baked"
+        marker.parent.mkdir(parents=True)
+        marker.write_text("baked\n")
+        result = identify_installation(self.root)
+        self.assertTrue(result["is_tde"])
+        self.assertFalse(result["is_tos"])
+        self.assertFalse(result["reinstall_available"])
+
+    def test_detects_tde_session_file_but_not_techconfig_alone(self):
+        (self.root / "etc/os-release").write_text('ID=debian\nNAME="Debian GNU/Linux"\n')
+        session = self.root / "usr/share/wayland-sessions/techcompositor.desktop"
+        session.parent.mkdir(parents=True)
+        session.write_text("[Desktop Entry]\nName=techDE\n")
+        result = identify_installation(self.root)
+        self.assertTrue(result["is_tde"])
+        (session).unlink()
+        binary = self.root / "usr/bin/techconfig"
+        binary.parent.mkdir(parents=True)
+        binary.write_text("#!/bin/sh\n")
+        result = identify_installation(self.root)
+        self.assertFalse(result["is_tde"])
+
+    def test_tos_reinstall_policy_is_tos_only(self):
+        result = identify_installation(self.root)
+        self.assertTrue(result["is_tos"])
+        self.assertTrue(result["reinstall_available"])
 
     @patch("tools.toserkscan.subprocess.run")
     def test_valid_installation_is_healthy(self, run):
