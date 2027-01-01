@@ -153,24 +153,15 @@ This reads the image with Sleuth Kit `mmls`, reports detected partition start/en
 The override requires the exact phrase `I understand the risks of this operation`, PAM authentication for the invoking OS account, and a second PAM authentication for root when the invoking account is not root. A locked root account or unavailable root password fails closed. Passwords are read through a private process input channel in the GUI, verified by PAM, and never written to logs or configuration. The override relaxes techBrute-owned source-mounted, SMART-health, insufficient-capacity, source-identity, output-overwrite, non-empty extraction-destination, and live telemetry/heartbeat/kernel-fault/disconnect stops. Passwords are not written to logs or configuration; terminal echo is disabled for PAM password prompts. The same-physical-device source/destination prohibition remains absolute. The independent techPortBroker `STATUS SAFE` check and its sensor validation/fault latches remain active and cannot be bypassed.
 
 
-### `/ptemp` preservation timing planner (experimental)
+### /ptemp preservation timing planner (experimental)
 
-A native C++ timing-only prototype is built as `techbrute-ptemp-plan`. It calculates when preparation would need to begin using measured setup, copy, verification, per-attempt and handoff durations. It budgets 15 attempts, a fixed 30-second preparation margin, and requires handoff to complete 15 seconds before the estimated erase time.
-
-Example (all durations are seconds):
+The native C++ `techbrute-ptemp-plan` utility calculates a preparation trigger from measured setup, copy, verification, per-attempt and handoff durations. It budgets 15 attempts, a fixed 30-second preparation margin, and a 15-second handoff lead before estimated erasure.
 
 ```sh
-techbrute-ptemp-plan \
-  --erase-at-percent 80 \
-  --seconds-per-percent 10 \
-  --setup-seconds 10 \
-  --copy-seconds 20 \
-  --verify-seconds 5 \
-  --attempt-seconds 2 \
-  --handoff-seconds 5
+techbrute-ptemp-plan --erase-at-percent 80 --seconds-per-percent 10 --setup-seconds 10 --copy-seconds 20 --verify-seconds 5 --attempt-seconds 2 --handoff-seconds 5
 ```
 
-This currently calculates a trigger only. It does not create `/ptemp`, write to the sanitizing drive, migrate processes/services, or transfer operation ownership. Percentage and `lsblk` observations do not prove which LBAs are complete or safe to rewrite. Same-device runtime migration remains disabled until a controller can independently guarantee a completed range will not be revisited and a tested initramfs-based root handoff exists. See [PTEMP_PRESERVATION.md](../docs/PTEMP_PRESERVATION.md).
+This is timing-only: it does not create `/ptemp`, write to the sanitizing disk, migrate processes/services, or transfer operation ownership. Percentage and `lsblk` observations do not prove which LBAs are complete or safe to rewrite. Same-device runtime migration remains disabled until a controller can independently guarantee a completed range will not be revisited and a tested initramfs-based root handoff exists. See [PTEMP_PRESERVATION.md](../docs/PTEMP_PRESERVATION.md).
 
 ### Whole-drive sanitize
 

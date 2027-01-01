@@ -1,165 +1,173 @@
-# Recovery tooling
+# techOperatingSystem (tOS)
 
-## techBrute (native C++)
+This repository contains the tOS project entry point and recovery tooling.
 
-The native executable is in [techbrute/](techbrute/). It is built with CMake and does not require Python.
+## Current implementation
 
-### Build dependencies
+- [native C++ tOSERK scanner](tools/toserkscan/) — read-only block-device discovery of supported GNU/Linux filesystems (`--scan-disks`), distro and tDE detection, and signed tOS integrity assessment. Temporary mounts use filesystem-specific read-only/no-replay options and are unmounted after inspection. It does not repair or reinstall anything.
+- [Recovery implementation status](docs/RECOVERY_IMPLEMENTATION_STATUS.md) — audited implemented, missing, and unverified recovery components.
+- [tOSERK manifest format 2](docs/TOserk_MANIFEST_V2.md) — closed-world signed inventory rules and transition behavior.
+- [Signed manifest generator](tools/toserkscan-manifest) — Bash release tool that creates and signs format-2 inventories without copying the private key.
+- [techBrute native C++ utility](tools/techbrute/) — block-device inventory, SMART diagnostics, resumable raw imaging, partition/filesystem inspection, structure-aware filesystem recovery, signature-based carving, and an initial Qt 6 graphical workspace. No Python runtime is used by techBrute.
 
-Debian/Ubuntu:
+## Full setup (Debian / Ubuntu)
 
-```sh
-sudo apt install build-essential cmake libpam0g-dev coreutils util-linux smartmontools gddrescue testdisk sleuthkit hdparm sg3-utils
-# Optional: NVMe controller-native sanitize support
-sudo apt install nvme-cli
-# Optional: Qt 6 GUI with compositor-owned techBlur on Wayland
-sudo apt install qt6-base-dev qt6-wayland-dev qt6-wayland-private-dev qt6-base-private-dev
-# Optional: native Wayland techBlur integration and Qt private platform interface
-sudo apt install qt6-wayland-dev qt6-base-private-dev
-cmake -S tools/techbrute -B build/techbrute -DCMAKE_BUILD_TYPE=Release
+Run this from the repository root on a supported Debian/Ubuntu system. The commands install build and recovery dependencies, build and install techBrute, and optionally configure the Qt GUI and electrical-monitoring services. The tPD configuration section is optional and must only be enabled after replacing the example sensor paths and thresholds with values calibrated for the actual hardware.
+
+```bash
+# 1. Install required build and recovery dependencies
+sudo apt update
+sudo apt install -y \
+  git build-essential cmake pkg-config \
+  libpam0g-dev coreutils util-linux smartmontools \
+  gddrescue testdisk sleuthkit hdparm sg3-utils
+
+# 2. Optional: NVMe controller-native sanitize support
+sudo apt install -y nvme-cli
+
+# 3. Optional: signed tOS release-manifest generation (release engineering only)
+sudo apt install -y jq
+# Native tOSERK scanner build dependency
+sudo apt install -y cmake g++ qt6-base-dev
+# The private signing key must be stored outside the repository and target root.
+# See docs/TOserk_MANIFEST_V2.md before generating any release manifest.
+
+# 4. Optional: Qt 6 graphical workspace and Wayland/techBlur integration
+sudo apt install -y \
+  qt6-base-dev qt6-wayland-dev qt6-wayland-private-dev \
+  qt6-base-private-dev
+
+# 5. Configure, build, and install techBrute
+cmake -S tools/techbrute -B build/techbrute \
+  -DCMAKE_BUILD_TYPE=Release
 cmake --build build/techbrute --parallel
-```
+sudo cmake --install build/techbrute
 
-### Straightforward workflow
-
-```sh
-sudo techBrute
-sudo techBrute scan
-sudo techBrute scan /dev/sda
-sudo techBrute recover
-sudo techBrute recover /dev/sda
-## Sanitize whole drives or individual partitions\n\n`sanitize /dev/sdX` uses controller-native NVMe/ATA/SCSI sanitize and erases the entire drive. `sanitize /dev/sdX1 --method secure-discard` targets only that partition with Linux `BLKSECDISCARD`; it refuses devices that reject secure discard and never falls back to ordinary discard or host overwrites. Partition-table metadata and neighboring partitions are outside the requested range. Secure discard semantics depend on device firmware and are not forensic proof of every flash cell.\n\nSystem-drive or system-partition targets trigger a prominent warning. Bypassing that warning requires the exact phrase `I understand this will permanently erase the system drive` and PAM authentication for the invoking account (plus root when separate). This does not make an active root filesystem safe to erase; it authorizes the attempt and the OS may crash or the kernel/device may reject it. Both operation types also require typed target identity and final confirmation.\n\n```sh\n# Partition-only preview\nsudo techBrute sanitize /dev/sdX1 --method secure-discard --dry-run\n# Destructive partition-only sanitize\nsudo techBrute sanitize /dev/sdX1 --method secure-discard --execute\n```\n\n# Preview the drive sanitize method without erasing anything
-sudo techBrute sanitize /dev/sdX --method auto --dry-run
-# Destructive: prompts for the exact displayed serial before erasing
-sudo techBrute sanitize /dev/sdX --method auto --execute
-# Two complete controller-native sanitize passes (never permitted on the system drive)
-sudo techBrute sanitize /dev/sdX --method auto --multi-pass --execute
-# Explicit opt-in to broker-mediated USB power-off after verified completion
-sudo techBrute sanitize /dev/sdX --method auto --execute --auto-disconnect
-# Optional extreme-risk override (phrase + invoking-user PAM password + root PAM password if separate)
-sudo techBrute recover /dev/sda /recovery --assume-risk
-sudo techBrute -g
-```
-
-With no arguments, techBrute enumerates physical disks, presents detected model/capacity/transport information, lets the user choose a source, and offers a scan or recovery workflow. `recover` prepares the dated session and selects its Images output automatically. `scan` writes diagnostics to the terminal. `-g` launches the native Qt 6 graphical workspace when `techbrute-gui` is installed. The GUI reads inventory and runs diagnostics/recovery through the same `techbrute` executable, preserving the CLI engine's source/destination validation and confirmation flow. Build `techbrute-gui` with Qt 6 Widgets development files (`qt6-base-dev`). For compositor-owned techBlur on Wayland, also install `qt6-wayland-dev` and `qt6-base-private-dev`; the GUI then requests the techBlur protocol over its actual Wayland surface. The whole window uses 70% opacity and rounded corners. If techBlur is unavailable from the compositor, the client leaves blur unapplied rather than faking it. The GUI currently provides the overview, device inventory, diagnostic output, destination selection, and initial disk-imaging workflow. It is not yet a full recovery browser and does not yet implement full live USB event monitoring in the GUI or the independent tRE recovery compositor.
-
-Advanced/manual commands remain available:
-
-```sh
-techbrute inventory
-techbrute health /dev/sdX
-techbrute device-state /dev/sdX [expected-VID:PID]
-techbrute report /dev/sdX /mnt/recovery/device-report.txt
-sudo techbrute prepare-session /dev/sdX /recovery
-sudo techbrute rescue-image /dev/sdX /mnt/recovery/disk.img
-sudo techbrute resume /dev/sdX /mnt/recovery/disk.img
-techbrute status /mnt/recovery/disk.img
-techbrute inspect-image /mnt/recovery/disk.img
-sudo techbrute filesystem-info /mnt/recovery/disk.img [PARTITION_START_SECTOR]
-sudo techbrute structure-rescue /mnt/recovery/disk.img /mnt/healthy-empty-drive/recovered deleted PARTITION_START_SECTOR
-sudo techbrute deep-rescue /mnt/recovery/disk.img /mnt/healthy-empty-drive/carved
-```
-### Dated sessions and advanced detection
-
-Prepare a dated, per-device session on a separate healthy recovery disk:
-
-```sh
-sudo techbrute prepare-session /dev/sdX /recovery
-```
-
-This creates `/recovery/techBrute/YYYY-MM-DD/dev/sdX/` with `Images/`, `Logs/`, `Reports/`, and sequential `par1/`, `par2/` directories (each containing `Detection.txt`, `Structure/`, and `Deep/`). `Reports/DeviceReport.txt`, `Reports/PartitionMap.txt`, and `Logs/Detection.txt` record detected identity, SMART, udev properties, USB topology/speed where available, sysfs metadata, current-boot kernel messages, and partition mapping. Existing files are never overwritten.
-
-Run a standalone diagnostic report with `techbrute report /dev/sdX [report.txt]`. Detection is best-effort: missing permissions/tools are reported as unavailable. Metadata anomalies are not proof of counterfeit capacity; techBrute deliberately does not run destructive capacity tests on the source.
-
-### techPowerDetector and techPortBroker
-
-The native **techPowerDetector** daemon and separate root-owned **techPortBroker** are built and installed with techBrute. tPD runs as an unprivileged dedicated account and can publish telemetry only; it cannot request port operations. It reads explicitly configured outgoing-voltage/current and incoming-voltage/current sensor attributes from Linux sysfs and sends port-scoped events to techBrute and the broker. It never fabricates sensor values, writes sensor sysfs, or directly resets/power-cycles USB ports.
-
-After installation, copy the example configuration, add only hardware-verified sensor paths and thresholds, create the service account, then enable both services:
-
-```sh
-sudo install -Dm644 /usr/local/etc/techpowerdetector.conf.example /etc/techpowerdetector.conf
+# 6. Optional: configure techPowerDetector and techPortBroker
+# Only do this when the board exposes calibrated per-port sensors.
+sudo install -Dm644 \
+  /usr/local/etc/techpowerdetector.conf.example \
+  /etc/techpowerdetector.conf
 sudoedit /etc/techpowerdetector.conf
+# Replace every example sysfs path and threshold with hardware-verified values.
+# Do not enable the services with the example configuration unchanged.
 sudo systemd-sysusers /usr/local/lib/sysusers.d/techpowerdetector.sysusers
 sudo systemctl daemon-reload
 sudo systemctl enable --now techportbroker.service
 sudo systemctl enable --now techpowerdetector.service
+
+# 7. Verify the installation
+techBrute --help
+techpowerdetector-discover --json
+
+# 8. Optional: launch the Qt graphical workspace
+sudo techBrute -g
 ```
 
-techBrute communicates with the broker using allowlisted requests:
+## tOSERK disk discovery
 
-```sh
-sudo techbrute port-request 1-2 STATUS
-sudo techbrute port-request 1-2 DISABLE_PORT
-sudo techbrute port-request 1-2 ENABLE_PORT
-sudo techbrute port-request 1-2 RESET_PORT
-sudo techbrute port-request 1-2 REENUMERATE
+The scanner is a compiled **C++17 / Qt 6 Core** executable. Build and install it from trusted tOSERK media or the source tree:
+
+\`\`\`bash
+cmake -S tools/toserkscan -B build/toserkscan -DCMAKE_BUILD_TYPE=Release
+cmake --build build/toserkscan --parallel
+sudo cmake --install build/toserkscan
+
+# Human-readable inventory
+sudo toserkscan --scan-disks
+
+# Machine-readable inventory for the tOSERK UI
+sudo toserkscan --scan-disks --json
+
+# Identify a specific already-mounted root (diagnostic/testing)
+toserkscan --identify-root /mnt/candidate --json
+\`\`\`
+
+The scanner enumerates block devices and partitions with \`lsblk\`, inspects already-mounted filesystems, and temporarily mounts supported unmounted filesystems read-only to find GNU/Linux roots, tOS, and tDE. It recognizes tDE using the official baked-image marker and installed \`techcompositor.desktop\` session entries. A lone \`techconfig\` binary is not enough to claim tDE is installed. It identifies other GNU/Linux distributions through \`/etc/os-release\` or \`/usr/lib/os-release\`.
+
+**Reinstall is marked available only for tOS; every other distribution explicitly reports “Reinstall unavailable”.** Detection does not authorize or start a reinstall.
+
+Disk scanning requires root and util-linux (\`lsblk\`, \`mount\`, \`umount\`, \`findmnt\`). Supported filesystems are ext2/3/4, XFS, Btrfs, FAT/VFAT, exFAT, and NTFS. Encrypted LUKS containers are not unlocked, swap and unknown filesystems are skipped, and unsupported or unreadable volumes are reported as warnings. Filesystem-specific options disable journal replay/recovery where supported. The scanner verifies the temporary mount is read-only before reading it and attempts to unmount it after inspection.
+
+The scanner is built with Qt 6 Core. Runtime dependencies include Qt 6 Core, OpenSSL CLI for signature verification, and util-linux. No Python runtime is required by the scanner.
+
+## Commands
+
+```bash
+# Device inventory and health
+techBrute inventory
+techBrute health /dev/sdX
+techBrute device-state /dev/sdX [expected-VID:PID]
+
+# Whole-drive sanitize: preview first; --execute is destructive
+sudo techBrute sanitize /dev/sdX --method auto --dry-run
+sudo techBrute sanitize /dev/sdX --method auto --execute
+
+# Partition secure-discard: preview first; --execute is destructive
+sudo techBrute sanitize /dev/sdX1 --method secure-discard --dry-run
+sudo techBrute sanitize /dev/sdX1 --method secure-discard --execute
+
+# Port broker status (physical actions remain hardware/backend dependent)
+sudo techBrute port-request 1-2 STATUS
+
+# Image a failing source disk to a different physical disk
+sudo techBrute rescue-image /dev/sdX /path/on/a/different-drive/disk.img
+techBrute inspect-image /path/disk.img
+sudo techBrute filesystem-info /path/disk.img
+sudo techBrute filesystem-info /path/disk.img PARTITION_START_SECTOR
+
+# Recover files into an empty destination on a different physical disk
+sudo techBrute structure-rescue /path/disk.img /mnt/healthy-empty-drive/recovered deleted PARTITION_START_SECTOR
+sudo techBrute deep-rescue /path/disk.img /mnt/healthy-empty-drive/carved
 ```
 
-The broker authenticates local peer credentials, accepts telemetry only from the dedicated tPD account, rejects arbitrary operations, and persists fault latches. Healthy telemetry cannot clear a fault. Physical imaging also requires the broker to independently authorize a safe state.
 
-**Hardware backend:** techPortBroker includes a generic Linux USB hub-class backend over usbfs. It discovers the upstream hub and port from sysfs, inspects the standard USB 2.0/SuperSpeed hub descriptor, and permits electrical port-power switching only when the hub explicitly advertises individual switching. Ganged-power hubs and hubs without switching support are rejected. The broker independently reads the root-owned per-port sensor configuration and current sysfs measurements before `STATUS SAFE`, `ENABLE_PORT`, `RESET_PORT`, or `REENUMERATE`. Port disable remains a containment action and is allowed during a latched overcurrent fault when individual switching is supported. USB 3.x warm reset is intentionally unsupported; re-enumeration uses a verified per-port power cycle where available. Hardware with no suitable hub or calibrated per-port sensors continues to fail closed. No extra build library is required; the adapter uses the Linux USB device filesystem ioctl interface. Never test a short circuit by physically shorting a port.
 
-See [TECHPOWERDETECTOR_PROTOCOL.md](techbrute/TECHPOWERDETECTOR_PROTOCOL.md) for the protocol, units, thresholds and limitations.
+
+### Electrical fault monitoring — techPowerDetector
+
+Electrical measurements are handled by the unprivileged **techPowerDetector** daemon, built and installed alongside techBrute. Privileged port-control requests are routed through the separate root-owned **techPortBroker** service. It reads administrator-configured outgoing-voltage/current and incoming-voltage/current sensor attributes from Linux sysfs, checks them against hardware-specific thresholds, optionally consumes a hardware short-circuit flag, and forwards port-scoped JSON events to `/run/techbrute/techpowerdetector.sock`. It never invents measurements, writes to sensor sysfs, or directly resets/power-cycles a USB port. techBrute can request STATUS, DISABLE_PORT, ENABLE_PORT, RESET_PORT or REENUMERATE through `techbrute port-request`; peer credentials and an operation allowlist separate tPD telemetry from privileged techBrute requests. If the board does not expose calibrated per-port sensors, electrical protection is unavailable and must not be represented as active.
+
+After installing, copy `/usr/local/etc/techpowerdetector.conf.example` to `/etc/techpowerdetector.conf`, replace the example paths and thresholds with values verified for the actual controller/sensors, then enable `techpowerdetector.service`. The daemon refuses incomplete or non-sysfs configurations and latches sensor/electrical faults until an operator inspects the hardware and restarts it. It emits MONITOR_READY and TELEMETRY_OK only while all configured measurements remain within the configured envelope. Physical-device imaging requires both a port-matched MONITOR_READY/TELEMETRY_OK stream and an independent `STATUS SAFE` authorization from techPortBroker. techPortBroker includes a generic Linux USB hub-class backend using usbfs control requests. It discovers the parent hub and downstream port from sysfs, reads the hub descriptor, and only attempts port power switching when the hub explicitly advertises individual per-port switching (not ganged or unsupported switching). The broker independently reads the root-owned per-port sensor configuration and sensor sysfs values before authorizing `STATUS SAFE` or energizing/resetting a port. `DISABLE_PORT` remains available as a containment action when an individually switchable hub is present, including during an overcurrent fault. Unsupported hubs, missing per-port sensor mappings, unreadable sensors, and unverified operations fail closed. USB 3.x warm reset is not implemented; re-enumeration uses a verified per-port power cycle where supported. This prevents a compromised tPD process from authorizing recovery merely by lying about its telemetry. Faults stop ddrescue and preserve the image/mapfile/session.
+
+The broker currently denies every physical port operation because no board-specific validated power-switch backend is installed. It latches faults and blocks enable/reset/re-enumeration requests while unsafe. A compromised tPD cannot issue privileged requests or clear latched faults. The broker must own any future hardware-control backend. The receiver contract, units, event names, and hardware configuration requirements are documented in [TECHPOWERDETECTOR_PROTOCOL.md](tools/techbrute/TECHPOWERDETECTOR_PROTOCOL.md). Actual sensor availability, calibration, thresholds, and physical port-control behavior remain board-specific and require hardware validation; the software cannot detect a short circuit unless the hardware exposes a corresponding signal or a validated current limit trips.
+
 ### Universal hardware discovery
 
 The `techpowerdetector-discover` utility inventories USB devices/hubs and Linux hwmon channels using standard sysfs interfaces. It is read-only and requires no board-specific driver. It reports whether USB authorization and runtime-PM policy attributes exist, but explicitly does **not** misrepresent either as electrical port power switching. Sensor channels are not automatically mapped to USB ports without documented evidence. Run `techpowerdetector-discover --json` for machine-readable capability data. The broker-side USB hub adapter is installed, but actual switching remains conditional on the connected hub advertising individual port power control and on independently validated per-port sensors.
 
-### Real hardware failure detection
+### Live device-failure monitoring
 
-This functionality is part of the installed Linux CLI, not just the virtual-device test. `techbrute device-state /dev/sdX [expected-VID:PID]` checks whether the block node exists, makes a bounded read-only capacity request, and can compare the current USB VID:PID against the expected value. USB identity is read from the real sysfs USB-device ancestry; resume also compares the recorded USB Hardware ID before starting ddrescue. During imaging, techBrute watches for the block node disappearing and checks the bounded block-capacity ioctl every five seconds. On disconnect or failed communication check it terminates the ddrescue process group and preserves the raw image, mapfile, and source identity record.
+The real Linux CLI reads USB VID:PID from the device sysfs ancestry and records it alongside serial, WWN, model, vendor, capacity, and kernel identity in the image source record. A resume is refused if a previously recorded USB VID:PID changes or can no longer be verified. `device-state` performs a bounded, read-only capacity request and reports a missing block node, a still-enumerated USB device without storage, a non-responsive block device, or a responding device. During active ddrescue imaging, techBrute watches for block-node disappearance and periodically performs a bounded read-only block-capacity request; on failure it terminates the ddrescue process group and retains the image, mapfile, and identity record. These checks use the real host sysfs/block interfaces; test-only virtual-device identity injection is confined to CI.
 
-A missing block node with the original USB ID still present is reported as storage unavailable; a missing USB ID and block node is reported as disconnected. A present block node whose bounded capacity request fails is reported as not responding. These observations cannot by themselves establish electrical damage, a short circuit, or overcurrent. techBrute does not automatically power-cycle or reset a USB port. Test-only environment-variable identity injection is accepted only for explicitly enabled virtual-device test mode.
-### Recovery workflow
+This does not prove a physical electrical fault or guarantee detection of every controller failure. `DEVICE MAY HAVE FAILED` is an operational warning, not a hardware diagnosis. During imaging, or whenever sanitize completion is unknown, techBrute does not automatically power-cycle or reset the target. For whole-drive sanitize only, a USB port power-off request is made through techPortBroker after controller completion is verified; unsupported/unverified hardware falls back to OS safe removal. Internal SATA/NVMe/SAS/SCSI targets receive a shutdown-and-physical-access warning after verified completion.
 
-1. Inventory source and destination devices with techbrute inventory; inspect SMART data with techbrute health /dev/DEVICE.
-2. Acquire a raw image with rescue-image. GNU ddrescue uses a persistent mapfile, allowing the same command to resume after interruption. The first pass avoids scraping; a separately confirmed direct retry pass can stress failing media.
-3. Inspect the image using inspect-image and filesystem-info. The latter uses Sleuth Kit mmls and fsstat; supply a partition start sector to inspect its filesystem.
-4. Use structure-rescue to recover directory entries and paths through Sleuth Kit tsk_recover. Modes: deleted (unallocated entries), allocated (allocated entries), and all. For a partitioned image, supply the start sector from filesystem-info. Metadata must remain readable for original names and paths to be reconstructed.
-5. If filesystem metadata is unusable, use deep-rescue (PhotoRec) for signature carving. This can recover file contents but usually loses original filenames and directory paths.
+### Recovery layers
 
-The source device/image is never an output destination. Recovered files may be written alongside the image in the same dated recovery session, but must be on a different physical disk from the original source device. The `.techbrute-source` identity record is required for this verification. Destination folders must already exist and be empty; existing files are never overwritten. The tool checks the destination physical device and SMART health where possible, and refuses a destination reporting SMART failure. Unknown health is warned about. The source image is read-only during filesystem extraction and carving. The destination may be another directory on the same recovery disk as the image; techBrute verifies that it is not the original source disk using the image's `.techbrute-source` identity record.
+1. **Acquire first:** rescue-image uses GNU ddrescue and a persistent .map file. Re-run the same command after interruption to resume. The first pass is low-stress; retries require separate confirmation.
+2. **Inspect without mounting:** inspect-image and filesystem-info read partition and filesystem metadata from the image. filesystem-info reports partition start sectors; pass the selected sector offset to inspect a filesystem.
+3. **Structure-aware recovery:** structure-rescue uses The Sleuth Kit (tsk_recover) to restore files and directory paths when filesystem metadata remains readable. Modes are deleted (unallocated entries), allocated (currently allocated entries), and all. For partitioned disk images, supply the partition's start sector shown by filesystem-info. Original names and paths are retained where metadata allows; damaged metadata, fragmented files, encryption, unsupported filesystems, and overwritten sectors limit recovery.
+4. **Deep carving:** deep-rescue uses PhotoRec when filesystem structures are too damaged. It finds file signatures but generally cannot restore original paths or filenames.
 
-### Limits
+### Safety boundaries
 
-This is a layered recovery workflow, not a guarantee of restoration. It cannot reconstruct overwritten sectors, decrypt encrypted volumes, repair filesystems, rewrite partition tables, or recover all fragmented files after severe metadata damage. Keep the original image and ddrescue mapfile unchanged. Do not run repair tools against a failing source device.
+The source disk is never a recovery destination. The raw image and recovered files may share the recovery disk; both must remain on a different physical disk from the original source device. The image's `.techbrute-source` identity record is required to verify that boundary during extraction. Recovery destinations must be empty and existing output files are not overwritten. The utility checks destination SMART health where available and refuses a destination that reports a failing SMART status. Unknown SMART health is warned about, not treated as healthy. Recovery actions require explicit typed confirmation.
 
-## tOSERK scanner (native C++)
+Do not run filesystem repair tools against the original failing device. This tool does not rewrite partition tables or repair filesystems. Preserve the raw image and ddrescue mapfile before attempting additional recovery passes. A successful extraction command does not guarantee every recovered file is complete or usable.
 
-The standalone `toserkscan` executable is implemented in C++17 with Qt 6 Core. It is separate from techBrute and has no Python runtime dependency.
+## Architecture
 
-Build on Debian/Ubuntu:
+- [Recovery and Trust Architecture](docs/RECOVERY_ARCHITECTURE.md) — design baseline for tUH, the encrypted /base rebuild vault, tRE/tRDE, techBrute, tOSERK, network lockdown, and staged implementation.
+- [Recovery implementation status](docs/RECOVERY_IMPLEMENTATION_STATUS.md) — current audit; the bootable recovery architecture is not yet implemented.
 
-```sh
-sudo apt install build-essential cmake g++ qt6-base-dev
-cmake -S tools/toserkscan -B build/toserkscan -DCMAKE_BUILD_TYPE=Release
-cmake --build build/toserkscan --parallel
-sudo cmake --install build/toserkscan
-sudo toserkscan --scan-disks
-sudo toserkscan --scan-disks --json
-```
+**tOSERK is a recovery-focused configuration of tOS Live, not a separate OS distribution.** It reuses the tOS Live base and tDE desktop with recovery-specific packages, services, policies, and startup assessment.
 
-It discovers supported GNU/Linux roots, identifies tOS and tDE, and marks reinstall unavailable for every non-tOS distribution. Its signed-manifest check is an assessment only, not authorization for repair or destructive actions. It uses read-only temporary mounts for supported unmounted filesystems; LUKS unlocking and unsupported filesystem types remain out of scope.
+## CI
 
+GitHub Actions builds the techBrute CLI and Qt 6 GUI with CMake, checks the CLI help surface, and verifies that the Sleuth Kit recovery tool is available. The existing tOSERK scanner tests remain separate.
 
-Image partition discovery:
-```bash
-techbrute partition-map /recovery/path/disk.img /recovery/path/Reports/ImagePartitionMap.txt
-```
-This reads the image with Sleuth Kit `mmls`, reports detected partition start/end sectors, and preserves raw `mmls` output when requested. It does not modify the source image.
+## Implementation status
 
-### Extreme-risk override (`--assume-risk`)
+techBrute now has a native recovery pipeline covering raw acquisition, filesystem metadata inspection, structure-aware extraction, and signature carving. The graphical workspace applies 70% window opacity and rounded corners. On Wayland builds with Qt Wayland client/private development files, it requests compositor-owned techBlur for the rounded window surface; if the compositor does not advertise techBlur, no fake blur is substituted. The workspace currently covers device inventory, diagnostics, and the initial disk-imaging workflow; advanced recovery browsing, full GUI event monitoring, and the independent tRE recovery compositor remain future implementation work. It is not a full forensic suite: no custom filesystem reconstruction engine, guaranteed recovery of overwritten data, filesystem repair, partition-table rewriting, hardware-level firmware recovery, or end-to-end bootable tRE/tOSERK image is delivered. Production signing keys, encrypted /base, and the tUH service are separate tOS architecture work.
 
-The override requires the exact phrase `I understand the risks of this operation`, PAM authentication for the invoking OS account, and a second PAM authentication for root when the invoking account is not root. A locked root account or unavailable root password fails closed. Passwords are read through a private process input channel in the GUI, verified by PAM, and never written to logs or configuration. The override relaxes techBrute-owned source-mounted, SMART-health, insufficient-capacity, source-identity, output-overwrite, non-empty extraction-destination, and live telemetry/heartbeat/kernel-fault/disconnect stops. Passwords are not written to logs or configuration; terminal echo is disabled for PAM password prompts. The same-physical-device source/destination prohibition remains absolute. The independent techPortBroker `STATUS SAFE` check and its sensor validation/fault latches remain active and cannot be bypassed.
-
-### Whole-drive sanitize
-
-`techBrute sanitize /dev/sdX --multi-pass` repeats the selected controller-native sanitize operation exactly twice. Pass 2 is issued only after pass 1 has positively reported completion; a command failure, communication loss, timeout, or uncertain completion aborts the sequence without starting another pass. It never switches to host overwrites or a different erase method. `--multi-pass` is categorically refused for the main/system drive before authorization prompts, regardless of `--safe-mode` or `--assume-risk`.\n\n`techBrute sanitize /dev/sdX` operates on the whole physical disk. It defaults to a non-destructive method/capability preview. `--method auto` prefers cryptographic erase when advertised, otherwise controller block erase; `--method crypto` and `--method block` require that exact capability. `--execute` sends the controller sanitize command only after two separate confirmations: the exact `SANITIZE <device-path> <serial>` identity string and the exact phrase `${phrase}`. The command waits for the controller's completion status and reports failure or timeout rather than claiming success. NVMe uses controller-level NVMe Sanitize; ATA uses the ATA Sanitize Device feature set through hdparm; SCSI/SAS and compatible USB mass-storage devices use the SCSI SANITIZE command through sg3_utils, but only when REPORT SUPPORTED OPERATION CODES advertises the selected erase service action. Many USB flash drives do not implement SANITIZE and will be refused. USB bridges that do not pass through SCSI commands are refused. Network/FC bridges, RAID/device-mapper holders, and mounted non-system targets are refused. A single-pass system-drive sanitize triggers the separate warning and authorization flow; `--multi-pass` is always refused for the system drive. There is deliberately no weaker overwrite fallback for SSDs or devices with unknown remapping behaviour. Controller-reported success is not a forensic certification of every physical cell. The drive is left unpartitioned and unformatted.
-
-If the ATA/NVMe status utility or the device communication path fails during polling, techBrute stops polling and reports `DRIVE COMMUNICATION LOST`, preserving the captured utility diagnostic under `Cause:`. It marks completion `UNKNOWN`, does not retry the sanitize command, and does not request port power-off, reset, or re-enumeration. The drive firmware may still be sanitizing independently; keep the drive powered and do not retry blindly.
-
-Automatic disconnection is opt-in per operation with `--auto-disconnect` (the GUI checkbox is unchecked by default). Without that flag, techBrute never requests a port operation. When enabled, only after the controller's completion state is positively verified does techBrute enter the post-sanitize disconnect step. For USB-attached drives it resolves the USB downstream port from sysfs and asks techPortBroker to issue `DISABLE_PORT`; the broker must independently verify a supported individual-switching hub and its safety policy. If the broker cannot verify power-off, techBrute tells the operator to use the OS safe-removal flow instead. For internally connected SATA/ATA/NVMe/SAS/SCSI drives, techBrute warns that the computer/enclosure must be shut down and physically accessed before disconnecting the drive. It never cuts power or resets a target whose sanitize completion is unknown.
-
-The proposed `/ptemp` self-copy workflow is not enabled yet. A candidate region is accepted only if the device/controller supplies a documented, independently verifiable completed-LBA map and confirms host writes to those ranges are safe while sanitize continues. A percentage-derived byte offset, retry counter, or successful write/read-back is not that guarantee. Until such a capability exists, techBrute must not create partitions or write its runtime into the target; it must use a recovery copy on a different physical device or a verified RAM-backed runtime.
-
-The sanitize percentage is not an LBA completion map. ATA/NVMe do not generally expose a host-verifiable list of completed, independently writable sectors during controller-managed whole-drive sanitize. techBrute therefore does not create `/ptemp`, partitions, or recovery files in percentage-guessed regions of the target. Self-preservation copies must use a verified location outside the target drive; writing into the target during sanitize could interfere with the controller operation.
+For more information, visit https://t-os.onepage.me.

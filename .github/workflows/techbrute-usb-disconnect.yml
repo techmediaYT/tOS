@@ -1,0 +1,68 @@
+name: techBrute USB disconnect test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  usb-disconnect:
+    name: USB disconnect and re-enumeration
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out tOS
+        uses: actions/checkout@v4
+
+      - name: Install build and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake g++ qt6-base-dev qt6-wayland-dev qt6-wayland-private-dev \
+            qt6-base-private-dev sleuthkit gddrescue testdisk smartmontools \
+            util-linux dmsetup libwayland-bin e2fsprogs udev python3
+
+      - name: Configure techBrute
+        run: cmake -S tools/techbrute -B build/techbrute -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build techBrute and techPowerDetector
+        run: |
+          cmake --build build/techbrute --parallel 2
+          # Build PD explicitly as a separate target too, so a missing or
+          # accidentally excluded detector target cannot pass unnoticed.
+          cmake --build build/techbrute --target techpowerdetector --parallel 2
+          test -x build/techbrute/techpowerdetector
+
+      - name: Smoke-test techPowerDetector fail-closed configuration
+        run: |
+          build/techbrute/techpowerdetector --help
+          printf '# intentionally empty: no physical sensors configured\n' > /tmp/techpowerdetector-empty.conf
+          if build/techbrute/techpowerdetector --config /tmp/techpowerdetector-empty.conf --validate-config > /tmp/techpowerdetector-config.log 2>&1; then
+            echo "FAIL: detector accepted an empty sensor configuration"
+            exit 1
+          fi
+          grep -Fq 'no [port X-Y] sensor sections configured' /tmp/techpowerdetector-config.log
+          cat /tmp/techpowerdetector-config.log
+
+      - name: Run USB disconnect and re-enumeration test
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/techbrute-usb-disconnect-report"
+          set +e
+          sudo env \
+            TECHBRUTE_BIN="$GITHUB_WORKSPACE/build/techbrute/techbrute" \
+            TEST_OUTPUT="$GITHUB_WORKSPACE/techbrute-usb-disconnect-report" \
+            bash tools/techbrute/tests/usb_disconnect_reenumeration_test.sh
+          test_rc=$?
+          # Always restore artifact readability, including when the test fails.
+          sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE/techbrute-usb-disconnect-report"
+          exit "$test_rc"
+
+      - name: Upload USB disconnect report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: techbrute-usb-disconnect-report
+          path: techbrute-usb-disconnect-report/
+          if-no-files-found: warn
+          retention-days: 14

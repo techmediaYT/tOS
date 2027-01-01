@@ -24,7 +24,7 @@ This file separates code that exists in the repository from the target architect
 - GitHub Actions configures and compiles the C++ scanner, runs native identification tests, checks CLI help, and runs the signed-manifest integration test.
 - Native C++ scanner build and tests are pending CI verification.
 
-- `tools/techbrute-ptemp-plan`: native C++ timing-only `/ptemp` preparation planner. It accounts for setup, copy, verification, 15 attempts, handoff duration, a fixed 30-second preparation margin, and a 15-second pre-erasure handoff lead. It does not perform disk writes or process/service migration.
+- `tools/techbrute-ptemp-plan`: native C++ timing-only `/ptemp` preparation planner. It accounts for setup, copy, verification, 15 attempts, handoff duration, a fixed 30-second preparation margin, and a 15-second pre-erasure handoff lead. It performs no disk writes or process/service migration.
 
 ## Not implemented or not verified
 
