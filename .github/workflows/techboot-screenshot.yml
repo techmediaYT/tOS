@@ -20,7 +20,7 @@ jobs:
       - name: Install Qt, virtual display, and screenshot tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake g++ qt6-base-dev xvfb imagemagick fonts-inter xdotool wmctrl
+          sudo apt-get install -y cmake g++ qt6-base-dev qt6-svg-dev xvfb imagemagick fonts-inter xdotool
 
       - name: Configure and build the real Qt application
         run: |
@@ -62,7 +62,8 @@ jobs:
               sleep 1
             done
             test -n "$window_id"
-            wmctrl -ir "$window_id" -b add,maximized_vert,maximized_horz
+            xdotool windowmove "$window_id" 0 0
+            xdotool windowsize "$window_id" 1440 1000
             sleep 2
             import -window "$window_id" artifacts/techboot-qt.png
             identify artifacts/techboot-qt.png
