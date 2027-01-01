@@ -45,7 +45,8 @@ class ToserkscanTests(unittest.TestCase):
     def test_valid_installation_is_healthy(self, run):
         run.side_effect = self.verify_ok
         result = assess(self.root, self.key)
-        self.assertEqual(result.status, "healthy")
+        self.assertEqual(result.status, "degraded")
+        self.assertIn("closed_world_inventory", [check.name for check in result.checks])
 
     @patch("tools.toserkscan.subprocess.run")
     def test_critical_file_mismatch_is_critical(self, run):
@@ -132,6 +133,76 @@ class ToserkscanTests(unittest.TestCase):
             self.assertIsNone(assess(link, self.key))
         finally:
             link.unlink()
+
+
+    def write_v2_manifest(self, files, mutable_paths=None):
+        (self.root / "protected").mkdir(exist_ok=True)
+        self.manifest.write_text(json.dumps({
+            "format": 2,
+            "inventory_roots": ["protected"],
+            "mutable_paths": mutable_paths or [],
+            "files": files,
+        }))
+
+    @patch("tools.toserkscan.subprocess.run")
+    def test_v2_closed_inventory_is_healthy(self, run):
+        run.side_effect = self.verify_ok
+        payload = self.root / "protected/core.bin"
+        payload.parent.mkdir()
+        payload.write_bytes(b"trusted")
+        self.write_v2_manifest([{
+            "path": "protected/core.bin",
+            "sha256": hashlib.sha256(b"trusted").hexdigest(),
+            "critical": True,
+        }])
+        result = assess(self.root, self.key)
+        self.assertEqual(result.status, "healthy")
+
+    @patch("tools.toserkscan.subprocess.run")
+    def test_v2_unexpected_file_is_critical(self, run):
+        run.side_effect = self.verify_ok
+        payload = self.root / "protected/core.bin"
+        payload.parent.mkdir()
+        payload.write_bytes(b"trusted")
+        (self.root / "protected/injected.bin").write_bytes(b"unexpected")
+        self.write_v2_manifest([{
+            "path": "protected/core.bin",
+            "sha256": hashlib.sha256(b"trusted").hexdigest(),
+            "critical": True,
+        }])
+        result = assess(self.root, self.key)
+        self.assertEqual(result.status, "critical")
+        self.assertTrue(any("unexpected unlisted file" in c.detail for c in result.checks))
+
+    @patch("tools.toserkscan.subprocess.run")
+    def test_v2_explicit_mutable_file_is_allowed(self, run):
+        run.side_effect = self.verify_ok
+        payload = self.root / "protected/core.bin"
+        payload.parent.mkdir()
+        payload.write_bytes(b"trusted")
+        (self.root / "protected/runtime-state").write_text("mutable")
+        self.write_v2_manifest([{
+            "path": "protected/core.bin",
+            "sha256": hashlib.sha256(b"trusted").hexdigest(),
+            "critical": True,
+        }], ["protected/runtime-state"])
+        result = assess(self.root, self.key)
+        self.assertEqual(result.status, "healthy")
+
+    @patch("tools.toserkscan.subprocess.run")
+    def test_v2_symlink_in_inventory_is_critical(self, run):
+        run.side_effect = self.verify_ok
+        payload = self.root / "protected/core.bin"
+        payload.parent.mkdir()
+        payload.write_bytes(b"trusted")
+        (self.root / "protected/alias").symlink_to(payload)
+        self.write_v2_manifest([{
+            "path": "protected/core.bin",
+            "sha256": hashlib.sha256(b"trusted").hexdigest(),
+            "critical": True,
+        }])
+        result = assess(self.root, self.key)
+        self.assertEqual(result.status, "critical")
 
     def test_non_tos_root_is_ignored(self):
         (self.root / "etc/tos-release").write_text("ID=ubuntu\n")
