@@ -63,3 +63,24 @@ A techBrute-side heartbeat timeout produces a telemetry-lost stop even if the de
 The CMake build installs `techpowerdetector`, `techportbroker`, both systemd services, the sysusers account definition, and the example configuration. Enable `techportbroker.service` before `techpowerdetector.service`. tPD runs without root privileges and reads sysfs only. The broker is the only component intended to own a future privileged hardware-control backend.
 
 This implementation provides the native daemon, configuration validation, sensor polling, threshold evaluation, fault latching, heartbeat/event transport, and techBrute integration. It does **not** supply universal hardware sensor drivers, calibration, or board-specific port power-switch control. The broker currently enforces authentication, operation allowlisting, per-port fault latching and fail-closed denials, but cannot physically switch a port until a board-specific backend is developed and validated. Those require the actual motherboard/USB controller and sensor documentation, and must be validated on the target hardware before claiming electrical protection is production-ready. Never test a short circuit by physically shorting a port.
+
+
+## Universal Linux hardware discovery
+
+The installed `techpowerdetector-discover` utility performs read-only capability discovery using standard Linux sysfs paths. Run:
+
+```sh
+techpowerdetector-discover
+techpowerdetector-discover --json
+```
+
+It enumerates USB devices and hubs under `/sys/bus/usb/devices`, reports available per-device `authorized` and runtime power-management policy attributes, and inventories numeric hwmon channels under `/sys/class/hwmon`. It does not write sysfs, change authorization, suspend devices, reset hubs, or infer a relationship between a sensor and a USB port.
+
+The distinction between capabilities is intentional:
+
+- `authorized` is logical USB device authorization/deauthorization. It is **not** proof that VBUS/electrical power was removed.
+- `power/control` selects runtime power-management policy. It is **not** a per-port power switch.
+- hwmon channels are measurements only. Names and proximity do not establish that a channel measures a particular USB port.
+- Generic Linux sysfs does not provide a universal, safe per-port electrical power-switch API. A future adapter may use a documented USB hub port-power feature or a controller-specific driver, but it must be implemented inside techPortBroker and independently verify fault state before actuation.
+
+This discovery layer is universal and useful even on systems without controllable ports: topology and available interfaces can be inventoried while unsupported operations remain explicitly unavailable. Sensor-to-port mappings and thresholds still require trustworthy platform metadata, documented controller interfaces, or administrator-confirmed calibration. No generic fallback may silently substitute host-wide voltage/current for per-port measurements.

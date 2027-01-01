@@ -56,6 +56,19 @@ def receive(expected_result, expected_code, expected_status):
     return payload
 
 
+def wait_active(unit):
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        state = run([SYSTEMCTL, "show", unit, "-p", "ActiveState", "--value"]).stdout.strip()
+        if state == "active":
+            return
+        if state in ("failed", "inactive"):
+            details = run([SYSTEMCTL, "status", unit, "--no-pager"], check=False)
+            raise AssertionError(f"{unit} exited before becoming active; state={state}\\n{details.stdout}\\n{details.stderr}")
+        time.sleep(0.1)
+    raise AssertionError(f"{unit} did not become active; state={state}")
+
+
 def wait_inactive(unit):
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
@@ -74,7 +87,7 @@ def start_signal_unit(sig_name, sig_number):
         "--property=ExecStopPost=" + str(NOTIFIER),
         "/bin/sleep", "120",
     ])
-    run([SYSTEMCTL, "is-active", "--quiet", unit])
+    wait_active(unit)
     run([SYSTEMCTL, "kill", "--signal=" + sig_name, unit])
     wait_inactive(unit)
     payload = receive("signal", "killed", str(sig_number))

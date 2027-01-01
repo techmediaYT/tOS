@@ -50,6 +50,12 @@ jobs:
         run: |
           sudo python3 tools/techbrute/tests/techbrute_tpd_systemd_integration_test.py 2>&1 | tee power-fault-matrix-report/tpd-systemd-integration.log
 
+      - name: Test universal read-only USB and hwmon discovery
+        run: |
+          python3 tools/techbrute/tests/techpowerdetector_discovery_test.py
+          python3 tools/techbrute/techpowerdetector_discover.py --json >/tmp/tpd-discovery.json
+          python3 -m json.tool /tmp/tpd-discovery.json >/dev/null
+
       - name: Compile isolated tPD sensor evaluator test
         run: |
           g++ -std=c++17 -pthread tools/techbrute/tests/techpowerdetector_sensor_test.cpp -o /tmp/techpowerdetector-sensor-test
