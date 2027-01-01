@@ -45,7 +45,9 @@ int main() {
     assert(!safe());
     write(oc,"300"); write(iv,"4200");
     assert(!safe());
-    write(iv,"5000"); write(oc,"-1");\n    assert(!safe());\n    write(oc,"300"); write(shortflag,"1");
+    write(iv,"5000"); write(oc,"-1");
+    assert(!safe());
+    write(oc,"300"); write(shortflag,"1");
     assert(!safe());
     write(shortflag,"0");
     std::string invalid=cfg;
