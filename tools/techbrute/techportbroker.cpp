@@ -1,11 +1,16 @@
-// techPortBroker: independent authorization boundary for USB port control.
-// No hardware backend is enabled in this build. All physical port operations
-// fail closed until a board-specific, independently validated backend exists.
+// techPortBroker: root-owned policy and USB hub hardware-control boundary.
+// tPD supplies telemetry only. The broker independently reads configured
+// sensors and uses standard USB hub class requests when individual switching
+// is positively advertised by the hub descriptor.
+#include "techportbroker_hardware.h"
 #include <cerrno>
 #include <csignal>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <map>
+#include <sstream>
 #include <string>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -14,11 +19,16 @@
 #include <pwd.h>
 #include <grp.h>
 #include <fcntl.h>
-#include <fstream>
+#include <thread>
+#include <chrono>
+#include <cstdlib>\n#include <cstdlib>
 
+namespace fs = std::filesystem;
 static constexpr const char* kSocket="/run/techbrute/techportbroker.sock";
+static constexpr const char* kConfig="/etc/techpowerdetector.conf";
 static volatile sig_atomic_t running=1;
 static void stop_signal(int){running=0;}
+
 static bool valid_port(const std::string& p){
     if(p.empty()||p.size()>32) return false;
     bool digit=false;
@@ -49,6 +59,123 @@ static void load_faults(std::map<std::string,std::string>& faults) {
     std::string port,event;
     while(in>>port>>event) if(valid_port(port)) faults[port]=event;
 }
+static std::string trim(std::string value) {
+    const auto first=value.find_first_not_of(" \t\r\n");
+    if(first==std::string::npos) return {};
+    const auto last=value.find_last_not_of(" \t\r\n");
+    return value.substr(first,last-first+1);
+}
+struct SensorConfig {
+    std::string outgoing_voltage, outgoing_current, incoming_voltage, incoming_current, short_flag;
+    long long min_outgoing_voltage=0, max_outgoing_voltage=0, max_outgoing_current=0;
+    long long min_incoming_voltage=0, max_incoming_voltage=0, max_incoming_current=0;
+};
+static bool load_sensor_config(const std::string& port, SensorConfig& cfg, std::string& error) {
+    struct stat st{};
+    if(lstat(kConfig,&st)!=0 || !S_ISREG(st.st_mode) || S_ISLNK(st.st_mode) ||
+       st.st_uid!=0 || (st.st_mode & 0022)!=0) {
+        error="root-owned, non-writable /etc/techpowerdetector.conf is unavailable";
+        return false;
+    }
+    std::ifstream in(kConfig);
+    if(!in){error="cannot read independent sensor configuration";return false;}
+    const std::string wanted="[port "+port+"]";
+    bool selected=false;
+    std::map<std::string,std::string> values;
+    std::string line;
+    while(std::getline(in,line)) {
+        line=trim(line);
+        if(line.empty()||line[0]=='#'||line[0]==';') continue;
+        if(line.front()=='['&&line.back()==']') {
+            selected=(line==wanted);
+            continue;
+        }
+        if(!selected) continue;
+        const auto equals=line.find('=');
+        if(equals==std::string::npos) continue;
+        values[trim(line.substr(0,equals))]=trim(line.substr(equals+1));
+    }
+    auto get=[&](const char* key)->std::string {
+        auto it=values.find(key); return it==values.end()?std::string{}:it->second;
+    };
+    auto number=[&](const char* key,long long& out)->bool {
+        const std::string v=get(key);
+        if(v.empty()) return false;
+        try { size_t used=0; out=std::stoll(v,&used); return used==v.size() && out>=0; }
+        catch(...) { return false; }
+    };
+    cfg.outgoing_voltage=get("outgoing_voltage_mv");
+    cfg.outgoing_current=get("outgoing_current_ma");
+    cfg.incoming_voltage=get("incoming_voltage_mv");
+    cfg.incoming_current=get("incoming_current_ma");
+    cfg.short_flag=get("short_circuit_status");
+    if(!selected || cfg.outgoing_voltage.empty() || cfg.outgoing_current.empty() ||
+       cfg.incoming_voltage.empty() || cfg.incoming_current.empty() ||
+       !number("min_outgoing_voltage_mv",cfg.min_outgoing_voltage) ||
+       !number("max_outgoing_voltage_mv",cfg.max_outgoing_voltage) ||
+       !number("max_outgoing_current_ma",cfg.max_outgoing_current) ||
+       !number("min_incoming_voltage_mv",cfg.min_incoming_voltage) ||
+       !number("max_incoming_voltage_mv",cfg.max_incoming_voltage) ||
+       !number("max_incoming_current_ma",cfg.max_incoming_current) ||
+       cfg.min_outgoing_voltage<=0 || cfg.min_incoming_voltage<=0 ||
+       cfg.max_outgoing_voltage<cfg.min_outgoing_voltage ||
+       cfg.max_incoming_voltage<cfg.min_incoming_voltage ||
+       cfg.max_outgoing_current<=0 || cfg.max_incoming_current<=0) {
+        error="complete, calibrated per-port sensor configuration is missing or invalid";
+        return false;
+    }
+    return true;
+}
+static bool read_sysfs_number(const std::string& path,long long& value,std::string& error) {
+    std::error_code ec;
+    const fs::path canonical=fs::canonical(path,ec);
+    if(ec || canonical.string().rfind("/sys/",0)!=0 || !fs::is_regular_file(canonical)) {
+        error="configured sensor path is not a regular file beneath /sys";
+        return false;
+    }
+    std::ifstream in(canonical);
+    if(!(in>>value)){error="configured sensor value is unreadable or non-numeric";return false;}
+    std::string extra;
+    if(in>>extra){error="configured sensor value contains trailing data";return false;}
+    return true;
+}
+static bool sensors_safe(const std::string& port,bool allow_unpowered,std::string& error) {
+    SensorConfig cfg;
+    if(!load_sensor_config(port,cfg,error)) return false;
+    long long ov=0,oc=0,iv=0,ic=0;
+    if(!read_sysfs_number(cfg.outgoing_voltage,ov,error) ||
+       !read_sysfs_number(cfg.outgoing_current,oc,error) ||
+       !read_sysfs_number(cfg.incoming_voltage,iv,error) ||
+       !read_sysfs_number(cfg.incoming_current,ic,error)) return false;
+    if((!allow_unpowered && ov<cfg.min_outgoing_voltage) ||
+       ov>cfg.max_outgoing_voltage || oc>cfg.max_outgoing_current ||
+       iv<cfg.min_incoming_voltage || iv>cfg.max_incoming_voltage ||
+       ic>cfg.max_incoming_current) {
+        error="independent per-port voltage/current readings are outside configured safety limits";
+        return false;
+    }
+    if(!cfg.short_flag.empty()) {
+        long long asserted=0;
+        if(!read_sysfs_number(cfg.short_flag,asserted,error)) return false;
+        if(asserted!=0){error="hardware short-circuit flag is asserted";return false;}
+    }
+    return true;
+}
+static bool resolve_backend(const std::string& port,techport::UsbPortInfo& info,std::string& error) {
+    const char* test_mode=std::getenv("TECHPORTBROKER_TEST_MODE");
+    if(test_mode && std::string(test_mode)=="1") {
+        error="hardware operations disabled by explicit CI test mode";
+        return false;
+    }
+    if(!techport::resolve_usb_port(port,info,error)) return false;
+    techport::HubPortState state{};
+    if(!techport::inspect_usb_port(info,state,error)) return false;
+    if(state.overcurrent) error="hub reports overcurrent on this downstream port";
+    return true;
+}
+static std::string unavailable(const std::string& detail) {
+    return "DENIED no validated hardware-control backend: "+detail;
+}
 static std::string process_request(const std::string& msg,uid_t uid,
                                    std::map<std::string,std::string>& faults){
     if(msg.size()>1024) return "ERROR message too large";
@@ -67,25 +194,82 @@ static std::string process_request(const std::string& msg,uid_t uid,
             faults[port]=value;
             if(!save_faults(faults)) return "ERROR could not persist safety fault; control remains denied";
         }
-        // A healthy event never clears a latched fault. Physical inspection and
-        // an explicit broker-admin reset are future, separately authenticated work.
         return faults.count(port)?"ACK FAULT_LATCHED "+faults[port]:"ACK TELEMETRY_RECORDED";
     }
     if(verb!="REQUEST") return "ERROR unknown request type";
     if(uid!=0) return "DENIED only privileged techBrute may request port operations";
-    if(value=="STATUS"){
+    if(value=="STATUS") {
         auto it=faults.find(port);
-        return it==faults.end()?"STATUS CONTROL_BACKEND_UNAVAILABLE":"STATUS FAULT_LATCHED "+it->second;
+        if(it!=faults.end()) return "STATUS FAULT_LATCHED "+it->second;
+        techport::UsbPortInfo info;
+        std::string error;
+        if(!resolve_backend(port,info,error)) return "STATUS CONTROL_BACKEND_UNAVAILABLE "+error;
+        techport::HubPortState state{};
+        if(!techport::inspect_usb_port(info,state,error)) return "STATUS CONTROL_BACKEND_UNAVAILABLE "+error;
+        if(state.overcurrent) {
+            faults[port]="POWER_OVERCURRENT";
+            if(!save_faults(faults)) return "STATUS FAULT_LATCHED POWER_OVERCURRENT (persistence error)";
+            return "STATUS FAULT_LATCHED POWER_OVERCURRENT";
+        }
+        if(!state.powered || !state.connected) return "STATUS PORT_NOT_READY";
+        if(!sensors_safe(port,false,error)) return "STATUS UNSAFE "+error;
+        return "STATUS SAFE USB_HUB_PORT_POWERED AND INDEPENDENT_SENSORS_VALID";
     }
     static const char* operations[]={"DISABLE_PORT","ENABLE_PORT","RESET_PORT","REENUMERATE"};
     bool known=false; for(const char* x:operations) if(value==x) known=true;
     if(!known) return "DENIED operation not allowlisted";
-    auto it=faults.find(port);
-    if((value=="ENABLE_PORT"||value=="RESET_PORT"||value=="REENUMERATE")&&it!=faults.end())
-        return "DENIED safety fault latched: "+it->second;
-    // Crucial boundary: the broker owns the privileged path, but this build
-    // deliberately ships no board-specific power-switch backend. Never pretend.
-    return "DENIED no validated hardware-control backend is installed";
+    auto fault=faults.find(port);
+    if(fault!=faults.end() && value!="DISABLE_PORT")
+        return "DENIED safety fault latched: "+fault->second;
+
+    techport::UsbPortInfo info;
+    std::string error;
+    if(!resolve_backend(port,info,error)) return unavailable(error);
+    techport::HubPortState state{};
+    if(!techport::inspect_usb_port(info,state,error)) return unavailable(error);
+    if(state.overcurrent) {
+        faults[port]="POWER_OVERCURRENT";
+        if(!save_faults(faults)) return "DENIED overcurrent detected; fault persistence failed";
+        // Power-off is the containment action and remains allowed even while
+        // the fault is latched. All energizing/reset operations stay denied.
+        if(value!="DISABLE_PORT") return "DENIED safety fault latched: POWER_OVERCURRENT";
+    }
+
+    if(value=="DISABLE_PORT") {
+        if(!state.powered) return "ACK PORT_ALREADY_DISABLED";
+        if(!techport::set_usb_port_power(info,false,error)) return "ERROR port disable could not be verified: "+error;
+        return "ACK PORT_POWER_DISABLED_AND_VERIFIED";
+    }
+    const bool allow_unpowered=(value=="ENABLE_PORT" && !state.powered);
+    if(!sensors_safe(port,allow_unpowered,error)) return "DENIED independent safety validation failed: "+error;
+    if(value=="ENABLE_PORT") {
+        if(!state.powered && !techport::set_usb_port_power(info,true,error))
+            return "ERROR port enable failed: "+error;
+        if(!sensors_safe(port,false,error)) {
+            std::string containment;
+            techport::set_usb_port_power(info,false,containment);
+            return "DENIED post-enable safety validation failed; port disable requested: "+error;
+        }
+        return "ACK PORT_POWER_ENABLED_AND_SENSORS_VERIFIED";
+    }
+    if(value=="RESET_PORT") {
+        if(!techport::reset_usb_port(info,error)) return "ERROR port reset failed: "+error;
+        if(!sensors_safe(port,false,error)) return "DENIED post-reset safety validation failed: "+error;
+        return "ACK PORT_RESET_AND_SENSORS_VERIFIED";
+    }
+    // REENUMERATE is implemented as a verified per-port power cycle. It is
+    // never attempted on hubs that do not advertise individual switching.
+    if(!state.powered) return "DENIED cannot re-enumerate an already unpowered port";
+    if(!techport::set_usb_port_power(info,false,error)) return "ERROR re-enumeration power-off failed: "+error;
+    std::this_thread::sleep_for(std::chrono::milliseconds(600));
+    if(!techport::set_usb_port_power(info,true,error)) return "ERROR re-enumeration power-on failed; port may remain disabled: "+error;
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    if(!sensors_safe(port,false,error)) {
+        std::string containment;
+        techport::set_usb_port_power(info,false,containment);
+        return "DENIED post-re-enumeration safety validation failed; port disable requested: "+error;
+    }
+    return "ACK PORT_POWER_CYCLED_AND_SENSORS_VERIFIED";
 }
 int main(int argc,char** argv){
     if(argc==2&&std::string(argv[1])=="--help"){
@@ -103,16 +287,20 @@ int main(int argc,char** argv){
     struct stat ds{}; if(lstat("/run/techbrute",&ds)!=0||!S_ISDIR(ds.st_mode)||S_ISLNK(ds.st_mode)){
         std::cerr<<"unsafe /run/techbrute runtime directory\n";return 1;
     }
+    group* port_group=getgrnam("techport");
+    if(!port_group){std::cerr<<"required techport group is missing\n";return 1;}
     unlink(kSocket);
     int server=socket(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0);
     if(server<0){perror("socket");return 1;}
     sockaddr_un addr{};addr.sun_family=AF_UNIX;std::strncpy(addr.sun_path,kSocket,sizeof(addr.sun_path)-1);
     if(bind(server,reinterpret_cast<sockaddr*>(&addr),sizeof(addr))!=0){perror("bind");close(server);return 1;}
-    chmod(kSocket,0666);
+    if(chown(kSocket,0,port_group->gr_gid)!=0 || chmod(kSocket,0660)!=0) {
+        perror("secure broker socket permissions"); unlink(kSocket); close(server); return 1;
+    }
     if(listen(server,8)!=0){perror("listen");unlink(kSocket);close(server);return 1;}
     std::signal(SIGINT,stop_signal);std::signal(SIGTERM,stop_signal);
     std::map<std::string,std::string> faults; load_faults(faults);
-    std::cerr<<"techPortBroker: listening; physical port control remains disabled without a validated backend\n";
+    std::cerr<<"techPortBroker: listening; USB hub backend requires individually switched hubs and independent per-port sensor configuration\n";
     while(running){
         int client=accept4(server,nullptr,nullptr,SOCK_CLOEXEC);
         if(client<0){if(errno==EINTR)continue;break;}
