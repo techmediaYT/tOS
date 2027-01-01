@@ -120,7 +120,8 @@ static QString resolveDistroLogo(const QString &label) {
         for (const QString &root : roots) {
             for (const QString &suffix : suffixes) {
                 const QString path = root + QLatin1Char('/') + id + suffix;
-                if (QFileInfo::isFile(path) && QFileInfo(path).isReadable()) return path;
+                const QFileInfo candidate(path);
+                if (candidate.isFile() && candidate.isReadable()) return path;
             }
         }
     }
