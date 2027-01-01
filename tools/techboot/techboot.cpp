@@ -516,6 +516,12 @@ public:
         auto *launch = new QLabel(QStringLiteral("›"), this); launch->setObjectName(QStringLiteral("launchMark")); row->addWidget(launch);
     }
     BootEntry entry() const { return m_entry; }
+    void setSelected(bool selected) {
+        setProperty("selected", selected);
+        style()->unpolish(this);
+        style()->polish(this);
+        update();
+    }
 private: BootEntry m_entry;
 };
 
@@ -532,6 +538,7 @@ public:
             QLabel#section { color:#B8B4C7; font-size:12px; font-weight:700; letter-spacing:2px; }
             QFrame#entryCard { background:#1A1B24; border:1px solid #34313F; border-radius:13px; }
             QFrame#entryCard:hover { background:#242131; border:1px solid #9875DC; }
+            QFrame#entryCard[selected="true"] { background:#292238; border:1px solid #9875DC; }
             QLabel#entryName { font-size:17px; font-weight:600; }
             QLabel#entryDetail { color:#9895A5; font-size:11px; }
             QLabel#launchMark { color:#BDA1FF; font-size:30px; }
@@ -566,7 +573,13 @@ public:
             ? QStringLiteral("DEMO MODE  ·  Simulated entries  ·  No firmware or power actions")
             : QStringLiteral("UEFI-first  ·  Existing firmware entries are preserved"), this); hint->setObjectName(QStringLiteral("status")); root->addWidget(hint);
         connect(refresh, &QPushButton::clicked, this, [this, boot]{ refreshEntries(); boot->setEnabled(false); });
-        connect(m_list, &QListWidget::currentRowChanged, boot, [boot](int row){ boot->setEnabled(row >= 0); });
+        connect(m_list, &QListWidget::currentRowChanged, this, [this, boot](int row) {
+            boot->setEnabled(row >= 0);
+            for (int i = 0; i < m_list->count(); ++i) {
+                auto *card = static_cast<EntryWidget *>(m_list->itemWidget(m_list->item(i)));
+                if (card) card->setSelected(i == row);
+            }
+        });
         connect(boot, &QPushButton::clicked, this, [this]{ if (auto *item = m_list->currentItem()) launch(item); });
         connect(check, &QPushButton::clicked, this, [this]{ startupCheck(); });
         connect(advanced, &QPushButton::clicked, this, [this]{ advancedStartup(); });
@@ -598,6 +611,7 @@ private:
             auto *item = new QListWidgetItem(); item->setSizeHint(QSize(0, 68));
             m_list->addItem(item); m_list->setItemWidget(item, new EntryWidget(e, m_list));
         }
+        if (!m_entries.isEmpty()) m_list->setCurrentRow(0);
         m_status->setText(d + QStringLiteral("  ·  Double-tap an entry to boot it."));
     }
     void launch(QListWidgetItem *item) {
