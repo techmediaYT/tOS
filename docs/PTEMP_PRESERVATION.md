@@ -35,6 +35,11 @@ A copied tRE filesystem does not include a second running kernel. A real switch 
 When running from external ERK, continue using the external ERK directly. Do not copy ERK to `/ptemp` and do not sanitize the external recovery device as part of the target-drive operation.
 
 
+## Recovery-tree staging helper status
+
+`techbrute-ptemp-copy` is now built and installed as a separate native C++ helper for staging a filesystem tree onto a different physical disk. It resolves the source and destination physical-disk ancestry before creating the destination, checks again immediately before copying, refuses source-nested paths, and verifies copied regular-file bytes and basic tree shape.
+
+This helper is not automatically invoked by the emergency path and is not a same-disk `/ptemp` solution. It does not preserve all filesystem metadata (ownership, ACLs, extended attributes/capabilities, hard-link topology, or sparse extents), does not create an independently bootable recovery root, and does not transfer the running kernel or sanitize-operation ownership. Its success must not be interpreted as a completed tRE migration.
 ## techDESV emergency space assessment
 
 techDESV (Device Emergency Space Verification) is embedded in the techBrute executable and activates automatically when techBrute detects that its own executable resides on the system drive selected for sanitization. The `desv-assess` subcommand is diagnostic/test access only. It rapidly reads the `lsblk` whole-disk partition map, calculates unallocated LBA gaps, and compares each gap with the complete-tRE `/ptemp` capacity target. It is read-only and does not wait for space, pause/reset sanitization, repartition, or copy a partial recovery tree.

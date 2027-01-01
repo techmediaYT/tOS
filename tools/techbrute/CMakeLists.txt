@@ -16,7 +16,9 @@ target_link_libraries(techbrute PRIVATE pam)
 target_compile_options(techbrute PRIVATE -Wall -Wextra -Wpedantic)
 install(TARGETS techbrute RUNTIME DESTINATION bin)
 
-# /ptemp timing planner is compiled into techbrute; no standalone binary.\n\n# Electrical telemetry daemon. Hardware sensor paths and safety thresholds
+# /ptemp timing planner is compiled into techbrute; no standalone binary.
+
+# Electrical telemetry daemon. Hardware sensor paths and safety thresholds
 # are supplied by the administrator; no unsupported sensor is fabricated.
 add_executable(techpowerdetector techpowerdetector.cpp)
 target_compile_options(techpowerdetector PRIVATE -Wall -Wextra -Wpedantic)
