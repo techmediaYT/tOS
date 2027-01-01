@@ -315,7 +315,7 @@ static int command_monitored(const std::vector<std::string>& args,const std::str
                         const auto failure=power_event_failure(payload,usbPortToken);
                         logMonitorEvent("STARTUP_ABORT "+failure);
                         close(powerFd); unlink("/run/techbrute/techpowerdetector.sock");
-                        std::cerr<<"CRITICAL: "<<failure<<" Imaging was not started.\\n";
+                        std::cerr<<"CRITICAL: "<<failure<<" Imaging was not started.\n";
                         return 125;
                     }
                     if(json_string_field(payload,"port")==usbPortToken) {
@@ -608,9 +608,9 @@ static void verify_destination_not_original_source(const std::string& image,cons
     if(health && !*health && !assumeRisk)
         throw std::runtime_error("destination SMART health check failed; recovery refused");
     if(health && !*health && assumeRisk)
-        std::cerr<<"EXTREME RISK OVERRIDE: extraction destination SMART health is failing.\\n";
+        std::cerr<<"EXTREME RISK OVERRIDE: extraction destination SMART health is failing.\n";
     if(!health)
-        std::cerr<<"WARNING: destination SMART health is unknown.\\n";
+        std::cerr<<"WARNING: destination SMART health is unknown.\n";
 }
 
 static int rescue(const std::string& sourcePath,const std::string& imagePath,bool resumeExisting=false,bool assumeRisk=false) {
@@ -656,14 +656,14 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
             stableIdentityMatches=same("model",physical.model) && same("vendor",physical.vendor);
         if(!same("size",physical.size) || !stableIdentityMatches)
             throw std::runtime_error("REFUSED: source identity does not match the device recorded when this image was created");
-        std::cout<<"Verified source identity against saved image metadata. Resuming existing ddrescue map.\\n";
+        std::cout<<"Verified source identity against saved image metadata. Resuming existing ddrescue map.\n";
         } else {
-            std::cerr<<"EXTREME RISK OVERRIDE: USB and stable source-identity comparisons are disabled for this resume.\\n";
+            std::cerr<<"EXTREME RISK OVERRIDE: USB and stable source-identity comparisons are disabled for this resume.\n";
         }
     } else {
         if(fs::exists(out) || fs::exists(map) || fs::exists(identity)) {
             if(!assumeRisk) throw std::runtime_error("refusing to overwrite an existing image, mapfile, or source identity record");
-            std::cerr<<"EXTREME RISK OVERRIDE: deleting existing image, mapfile, and source identity before starting a new acquisition.\\n";
+            std::cerr<<"EXTREME RISK OVERRIDE: deleting existing image, mapfile, and source identity before starting a new acquisition.\n";
             std::error_code removeError;
             for(const auto& existing:{out,map,identity}) {
                 removeError.clear();
@@ -693,7 +693,7 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
             if(d.type!="disk" && d.type!="part") continue;
             if(root_disk(d,ds)==srcRoot && !d.mounts.empty()) {
                 if(!assumeRisk) throw std::runtime_error("REFUSED: source disk or one of its partitions is mounted/in use ("+d.path+"). Boot tOS Live/tOSERK and retry with the source unmounted.");
-                std::cerr<<"EXTREME RISK OVERRIDE: source partition is mounted/in use: "<<d.path<<"\\n";
+                std::cerr<<"EXTREME RISK OVERRIDE: source partition is mounted/in use: "<<d.path<<"\n";
             }
         }
     }
@@ -722,7 +722,7 @@ static int rescue(const std::string& sourcePath,const std::string& imagePath,boo
     std::cout<<"Source: "<<src.path<<" ("<<human_size(src.size)<<")\nImage: "<<out<<"\nMap: "<<map<<"\n";
     std::cout<<"This creates a disk image on a separate filesystem. It does not repair or modify the source.\n";
     std::cout<<"Type RECOVER to start the first, low-stress pass: "; std::string answer; std::cin>>answer;
-    if(answer!="RECOVER") { std::cout<<"Cancelled.\\n"; return 1; }
+    if(answer!="RECOVER") { std::cout<<"Cancelled.\n"; return 1; }
     // Persist source identity before imaging so interrupted acquisitions can
     // be resumed only against the same physical device. O_EXCL prevents
     // replacing an existing identity record.
@@ -810,32 +810,32 @@ static int session_status(const std::string& imagePath) {
     fs::path identity=image; identity += ".techbrute-source";
     if(!fs::is_regular_file(image) || !fs::is_regular_file(map) || !fs::is_regular_file(identity))
         throw std::runtime_error("session status requires image, .map, and .techbrute-source files");
-    std::cout<<"techBrute session status\\nImage: "<<image<<"\\nMap: "<<map<<"\n";
+    std::cout<<"techBrute session status\nImage: "<<image<<"\nMap: "<<map<<"\n";
     std::ifstream meta(identity); std::string line;
     while(std::getline(meta,line)) std::cout<<"Source identity: "<<line<<"\n";
     struct stat st{}; if(stat(image.c_str(),&st)==0)
         std::cout<<"Image size: "<<human_size(std::to_string((unsigned long long)st.st_size))<<"\n";
     if(!exists_cmd("ddrescuelog"))
         throw std::runtime_error("ddrescuelog is required to summarize the persistent mapfile (GNU ddrescue)");
-    std::cout<<"\\nMapfile progress summary:\\n";
+    std::cout<<"\nMapfile progress summary:\n";
     return command({"ddrescuelog","--show-status",map.string()});
 }
 static int inspect_image(const std::string& image) {
     struct stat st{};
     if(stat(image.c_str(),&st)!=0 || !S_ISREG(st.st_mode))
         throw std::runtime_error("inspect-image requires an existing regular image file");
-    std::cout<<"Image: "<<image<<" ("<<human_size(std::to_string((unsigned long long)st.st_size))<<")\\n";
-    std::cout<<"Partition table / layout (read-only):\\n";
+    std::cout<<"Image: "<<image<<" ("<<human_size(std::to_string((unsigned long long)st.st_size))<<")\n";
+    std::cout<<"Partition table / layout (read-only):\n";
     if(exists_cmd("fdisk")) {
         int rc=command({"fdisk","-l",image});
-        if(rc!=0) std::cerr<<"fdisk could not fully interpret the image.\\n";
-    } else std::cerr<<"fdisk not installed; install util-linux for partition inspection.\\n";
+        if(rc!=0) std::cerr<<"fdisk could not fully interpret the image.\n";
+    } else std::cerr<<"fdisk not installed; install util-linux for partition inspection.\n";
     if(exists_cmd("blkid")) {
         std::cout<<"Recognized signatures: ";
         int rc=command({"blkid","-p",image});
-        if(rc!=0) std::cout<<"none detected or image contains a partition table requiring loop/offset inspection.\\n";
+        if(rc!=0) std::cout<<"none detected or image contains a partition table requiring loop/offset inspection.\n";
     }
-    std::cout<<"This command did not modify the image.\\n";
+    std::cout<<"This command did not modify the image.\n";
     return 0;
 }
 static int deep_rescue(const std::string& image,const std::string& destination,bool confirmed=false,const std::optional<std::string>& logPath=std::nullopt,bool assumeRisk=false) {
@@ -1148,7 +1148,7 @@ static int prepare_session(const std::string& sourcePath,const std::string& reco
         if(!assumeRisk) throw std::runtime_error("recovery destination SMART health failed; do not save recovered data there (use --assume-risk to override)");
         std::cerr<<"EXTREME RISK OVERRIDE: recovery destination SMART health is failing.\n";
     }
-    if(!health) std::cerr<<"WARNING: recovery destination SMART health is unknown.\\n";
+    if(!health) std::cerr<<"WARNING: recovery destination SMART health is unknown.\n";
     for(const auto& d:ds) {
         if((d.type=="disk" || d.type=="part") && root_disk(d,ds)==physical.majmin && !d.mounts.empty()) {
             if(!assumeRisk) throw std::runtime_error("REFUSED: source disk or a partition is mounted/in use ("+d.path+"). Boot tOS Live/tOSERK and retry (or use --assume-risk).");
@@ -1170,7 +1170,7 @@ static int prepare_session(const std::string& sourcePath,const std::string& reco
             if(!assumeRisk) throw std::runtime_error("refusing to overwrite existing session report: "+reportPath.string()+"; choose a fresh dated session root or archive the previous session");
             std::error_code removeError;
             if(!fs::remove(reportPath,removeError) || removeError) throw std::runtime_error("cannot replace existing session report: "+reportPath.string());
-            std::cerr<<"EXTREME RISK OVERRIDE: replaced existing session report "<<reportPath<<"\\n";
+            std::cerr<<"EXTREME RISK OVERRIDE: replaced existing session report "<<reportPath<<"\n";
         }
     }
     std::ofstream deviceReport(session/"Reports"/"DeviceReport.txt");
@@ -1328,7 +1328,7 @@ static int ptemp_plan(int argc,char** argv) {
         for(int i=2;i<argc;i++) {
             std::string k=argv[i];
             if(k=="--help"||k=="-h") {
-                std::cout<<"techBrute ptemp-plan --tre-root /path/to/tRE --erase-at-percent P --seconds-per-percent S --setup-seconds N --copy-seconds N --verify-seconds N --attempt-seconds N --handoff-seconds N\\n";
+                std::cout<<"techBrute ptemp-plan --tre-root /path/to/tRE --erase-at-percent P --seconds-per-percent S --setup-seconds N --copy-seconds N --verify-seconds N --attempt-seconds N --handoff-seconds N\n";
                 return 0;
             }
             if(k.rfind("--",0)!=0||i+1>=argc) throw std::runtime_error("expected --option value");
@@ -1359,17 +1359,17 @@ static int ptemp_plan(int argc,char** argv) {
         const double retry=tries*attempt, total=setup+copy+verify+retry+handoff+margin+lead;
         const double trigger=erase-total/rate;
         std::cout<<std::fixed<<std::setprecision(2)
-                 <<"PTEMP PLAN (INTERNAL tRE COPY)\\nsource=internal_tRE\\ndestination=/ptemp\\nerk_copy=NOT_REQUIRED_EXTERNAL\\nmigration_scope=COMPLETE_tRE_FILESYSTEM_TREE_ONLY\\n"
-                 <<"tre_filesystem_capacity_bytes="<<treBytes<<"\\nptemp_target_capacity_bytes="<<targetBytes<<"\\nptemp_capacity_overhead_bytes="<<(targetBytes-treBytes)<<"\\n"\n                 <<"sizing_rule=TRE_CAPACITY_PLUS_MAX_5_PERCENT_OR_64_MIB_ROUNDED_UP_TO_16_MIB\\n"\n                 <<"attempts=15\\nattempt_budget_seconds="<<retry<<"\\n"
-                 <<"setup_seconds="<<setup<<"\\ncopy_seconds="<<copy<<"\\n"
-                 <<"verification_seconds="<<verify<<"\\nhandoff_seconds="<<handoff<<"\\n"
-                 <<"handoff_lead_seconds=15.00\\npreparation_margin_seconds=30.00\\n"
-                 <<"total_required_seconds="<<total<<"\\nsanitize_rate_seconds_per_percent="<<rate
-                 <<"\\nestimated_trigger_percent="<<trigger<<"\\n";
-        if(trigger<0) { std::cout<<"result=INSUFFICIENT_ESTIMATED_WINDOW\\naction=DO_NOT_ATTEMPT\\n"; return 2; }
-        std::cout<<"result=TIMING_WINDOW_CALCULATED_NOT_VERIFIED\\naction=NO_COPY_OR_HANDOFF_PERFORMED_BY_PLANNER\\n";
+                 <<"PTEMP PLAN (INTERNAL tRE COPY)\nsource=internal_tRE\ndestination=/ptemp\nerk_copy=NOT_REQUIRED_EXTERNAL\nmigration_scope=COMPLETE_tRE_FILESYSTEM_TREE_ONLY\n"
+                 <<"tre_filesystem_capacity_bytes="<<treBytes<<"\nptemp_target_capacity_bytes="<<targetBytes<<"\nptemp_capacity_overhead_bytes="<<(targetBytes-treBytes)<<"\n"\n                 <<"sizing_rule=TRE_CAPACITY_PLUS_MAX_5_PERCENT_OR_64_MIB_ROUNDED_UP_TO_16_MIB\n"\n                 <<"attempts=15\nattempt_budget_seconds="<<retry<<"\n"
+                 <<"setup_seconds="<<setup<<"\ncopy_seconds="<<copy<<"\n"
+                 <<"verification_seconds="<<verify<<"\nhandoff_seconds="<<handoff<<"\n"
+                 <<"handoff_lead_seconds=15.00\npreparation_margin_seconds=30.00\n"
+                 <<"total_required_seconds="<<total<<"\nsanitize_rate_seconds_per_percent="<<rate
+                 <<"\nestimated_trigger_percent="<<trigger<<"\n";
+        if(trigger<0) { std::cout<<"result=INSUFFICIENT_ESTIMATED_WINDOW\naction=DO_NOT_ATTEMPT\n"; return 2; }
+        std::cout<<"result=TIMING_WINDOW_CALCULATED_NOT_VERIFIED\naction=NO_COPY_OR_HANDOFF_PERFORMED_BY_PLANNER\n";
         return 0;
-    } catch(const std::exception& e) { std::cerr<<"techBrute ptemp-plan: "<<e.what()<<"\\n"; return 2; }
+    } catch(const std::exception& e) { std::cerr<<"techBrute ptemp-plan: "<<e.what()<<"\n"; return 2; }
 }
 \nint main(int argc,char** argv) {
     try {
