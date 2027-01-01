@@ -41,6 +41,7 @@ This file separates code that exists in the repository from the target architect
 - The manifest generator is a release-time helper only. No official tOS release manifest or production release-signing pipeline has been created yet.
 - It must run from a separately trusted tOSERK environment with a public key provisioned independently of the candidate installation. A key stored only inside the candidate root is not a trust anchor.
 - A healthy result means only that the checks defined by the supplied signed manifest passed. It is not proof that the OS is malware-free or vulnerability-free.
+- The prototype still performs some path validation and subsequent file opens as separate operations. It is not yet hardened against every concurrent path-replacement/TOCTOU race; production use requires descriptor-relative traversal with `O_NOFOLLOW` and stable file descriptors.
 - Format 1 manifests are always degraded. Format 2 can detect modifications to every listed critical system file and unexpected files within declared inventory roots, but only if the trusted release process supplies a complete and correct signed inventory. Do not use the current prototype as authorization for destructive repair, automatic boot, or network unlock.
 - If signature verification is unavailable, the manifest or key is missing, or a critical check fails, the candidate must remain untrusted. No override should turn that result into trusted status.
 
