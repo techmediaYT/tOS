@@ -13,7 +13,7 @@ printf 'runtime\n' > "$root/var/lib/tos/runtime-state"
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$keys/release-private.pem" >/dev/null 2>&1
 openssl pkey -in "$keys/release-private.pem" -pubout -out "$keys/release-public.pem" >/dev/null 2>&1
 
-"$repo_root/tools/toserkscan-manifest" \
+bash "$repo_root/tools/toserkscan-manifest" \
   --root "$root" \
   --private-key "$keys/release-private.pem" \
   --public-key "$keys/release-public.pem" \
@@ -35,7 +35,7 @@ jq -e '
 
 # An unexpected symlink must prevent manifest creation.
 ln -s /etc/passwd "$root/usr/bin/unexpected-link"
-if "$repo_root/tools/toserkscan-manifest" \
+if bash "$repo_root/tools/toserkscan-manifest" \
   --root "$root" --private-key "$keys/release-private.pem" \
   --public-key "$keys/release-public.pem" \
   --output-manifest "$out/should-not-exist.json" \
@@ -47,7 +47,7 @@ fi
 
 # A critical file omitted from the build tree must fail.
 rm "$root/usr/bin/techconfig"
-if "$repo_root/tools/toserkscan-manifest" \
+if bash "$repo_root/tools/toserkscan-manifest" \
   --root "$root" --private-key "$keys/release-private.pem" \
   --public-key "$keys/release-public.pem" \
   --output-manifest "$out/missing-critical.json" \
