@@ -12,10 +12,10 @@ The supplied tBoard 2 sketch is the visual reference for the first techBoot menu
 
 - A tOS/techBoot identity in the upper-left of the main panel.
 - A compact status area across the top for time/date and boot-session status.
-- A large, clear list of detected boot entries. The sketch shows:
-  - tOS 12+ with its detected device path (example shown as `/dev/sda`);
-  - Windows Boot Manager;
-  - Fedora.
+- A large, clear list of detected boot entries, each paired with its own operating-system logo/brand mark as drawn in the sketch. The sketch shows:
+  - tOS 12+ with the tOS logo and its detected device path (example shown as `/dev/sda`);
+  - Windows Boot Manager with the Windows logo;
+  - Fedora with the Fedora logo.
 - A visible selected-entry state and a clear launch affordance.
 - A lower action row for **Advanced startup**, **Startup check**, and **Power**.
 - A dark, high-contrast presentation with a subtle grid/gradient treatment. The final visual should use tOS branding and remain readable at common laptop and tablet resolutions.
@@ -26,7 +26,7 @@ The entries above are examples from the sketch, not fixed menu entries. techBoot
 
 1. **UEFI-first boot flow.** Discover and launch valid UEFI boot entries. Do not make GRUB a required part of the tOS architecture.
 2. **Safe discovery.** Read firmware boot variables and discover supported EFI loaders without modifying other operating systems' boot files or NVRAM entries during ordinary startup.
-3. **Entry identity.** Display a friendly OS/loader name and the actual device/partition identity where it can be verified. Do not infer identity from drive letters or unstable Linux device names alone.
+3. **Entry identity and branding.** Display each detected OS/loader with its matching logo or brand mark, friendly name, and actual device/partition identity where it can be verified. Resolve branding from verified OS/loader identity rather than hardcoding the example entries. If identity or logo assets cannot be verified, use a neutral fallback icon instead of showing the wrong OS logo. Do not infer identity from drive letters or unstable Linux device names alone.
 4. **Startup check.** Run a bounded, read-only startup assessment before presenting any automatic repair choice. A failed integrity check must not silently launch destructive repair.
 5. **Advanced startup.** Expose recovery and maintenance choices only when the corresponding environment is actually installed and independently bootable. Internal tRE and external tOSERK/ERK must be distinguished.
 6. **Power.** Provide explicit shutdown/restart actions and do not silently power-cycle storage devices during boot selection.
