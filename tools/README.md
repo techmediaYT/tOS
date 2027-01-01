@@ -48,6 +48,18 @@ sudo cmake --install build/techboot
 sudo techboot
 ```
 
+Fedora (including Fedora Xfce):
+
+```sh
+sudo dnf install -y git cmake gcc-c++ qt6-qtbase-devel efibootmgr
+cmake -S tools/techboot -B build/techboot -DCMAKE_BUILD_TYPE=Release
+cmake --build build/techboot --parallel
+sudo cmake --install build/techboot
+sudo techboot
+```
+
+For a safe first test, launch the app and use **Startup check** and **Advanced startup** without selecting a boot target. Boot selection writes a one-time `BootNext` variable and restarts the machine; test it only when the chosen UEFI entry is known to be valid. Restart and Shut down are real system power actions. A VM is preferable for initial UI and command-path testing.
+
 ## Sanitize whole drives or individual partitions
 
 `sanitize /dev/sdX` uses controller-native NVMe/ATA/SCSI sanitize and erases the entire drive. `sanitize /dev/sdX1` targets only that partition. Its Linux `BLKSECDISCARD` backend refuses devices that reject secure discard and never falls back to ordinary discard or host overwrites. The operation is named `sanitize` for both whole-drive and partition targets; backend terminology appears only as technical detail. Partition-table metadata and neighboring partitions are outside the requested range. Secure-discard semantics depend on device firmware and are not forensic proof of every flash cell.
