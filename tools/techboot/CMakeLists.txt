@@ -26,6 +26,7 @@ if(TECHBOOT_BUILD_UEFI)
     find_file(GNU_EFI_LINKER_SCRIPT elf_x86_64_efi.lds
         PATHS /usr/lib /usr/lib64 /usr/lib/x86_64-linux-gnu /usr/lib/gnuefi
         REQUIRED)
+    find_program(TECHBOOT_LD NAMES ld REQUIRED)
     find_program(TECHBOOT_OBJCOPY NAMES objcopy llvm-objcopy REQUIRED)
 
     set(UEFI_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/techboot_uefi.o)
@@ -40,10 +41,10 @@ if(TECHBOOT_BUILD_UEFI)
             -fno-strict-aliasing -DEFI_FUNCTION_WRAPPER
             -Wall -Wextra -Wno-unused-parameter
             -c ${CMAKE_CURRENT_SOURCE_DIR}/uefi/techboot_uefi.c -o ${UEFI_OBJECT}
-        COMMAND ${CMAKE_C_COMPILER} -nostdlib -shared
-            -Wl,-znocombreloc -Wl,-T,${GNU_EFI_LINKER_SCRIPT} -Wl,-Bsymbolic
+        COMMAND ${TECHBOOT_LD} -nostdlib -znocombreloc
+            -T ${GNU_EFI_LINKER_SCRIPT} -shared -Bsymbolic
             ${GNU_EFI_CRT0} ${UEFI_OBJECT}
-            ${GNU_EFI_LIBRARY} ${GNU_EFI_GNUEFI_LIBRARY} -o ${UEFI_ELF}
+            -L${CMAKE_CURRENT_BINARY_DIR} ${GNU_EFI_LIBRARY} ${GNU_EFI_GNUEFI_LIBRARY} -o ${UEFI_ELF}
         COMMAND ${TECHBOOT_OBJCOPY}
             -j .text -j .sdata -j .data -j .dynamic -j .dynsym
             -j .rel -j .rela -j .reloc
