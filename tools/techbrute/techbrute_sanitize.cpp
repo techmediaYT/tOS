@@ -182,9 +182,20 @@ int sanitize(int argc,char**argv){
            <<"    until communication is restored and the device status is checked.\n"
            <<"  - The system may become unbootable and its data may be permanently destroyed.\n";
   if(bruteOnTarget) {
-   // techDESV is not user-invoked: activate it automatically on the exact
-   // emergency path where Brute itself resides on the system disk.
-   (void)techbrute_desv_auto_assess(dev.string(), "/techRecovery");
+   // techDESV is automatic; never ask the user to launch a diagnostic command.
+   // Its current assessment is deliberately read-only and cannot authorize
+   // writes during controller-native sanitize. Until a device-specific,
+   // documented safe-range contract and an independently bootable recovery
+   // handoff exist, an actual system-drive sanitize must fail closed here.
+   const int desvResult=techbrute_desv_auto_assess(dev.string(), "/techRecovery");
+   if(execute) {
+    throw std::runtime_error(
+      "SYSTEM-DRIVE SANITIZE BLOCKED: automatic techDESV cannot yet prove a "
+      "sanitize-safe destination or complete a verified tRE-to-/ptemp handoff "
+      "(assessment exit "+std::to_string(desvResult)+"). No sanitize command was issued. "
+      "Use an independent external recovery environment, or wait for supported "
+      "device-level safe-range verification and recovery handoff implementation.");
+   }
   }
   if(bruteOnTarget)std::cerr<<"CRITICAL: techBrute itself is running from this drive. Erasing it while the\n"
                               <<"program and its supporting files are in use may corrupt the whole disk,\n"
