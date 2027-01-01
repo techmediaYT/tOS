@@ -50,6 +50,21 @@ ln -s techconfig.real "$root/usr/bin/techconfig"
 rm "$root/usr/bin/techconfig"
 mv "$root/usr/bin/techconfig.real" "$root/usr/bin/techconfig"
 
+# Manifest and detached signature are also opened without following symlinks.
+mv "$root/usr/lib/tos/integrity.manifest.json" "$root/usr/lib/tos/integrity.manifest.real"
+ln -s integrity.manifest.real "$root/usr/lib/tos/integrity.manifest.json"
+"$scanner" --identify-root "$root" --public-key "$keys/release-public.pem" --json \
+  | jq -e '.integrity_status == "critical"' >/dev/null
+rm "$root/usr/lib/tos/integrity.manifest.json"
+mv "$root/usr/lib/tos/integrity.manifest.real" "$root/usr/lib/tos/integrity.manifest.json"
+
+mv "$root/usr/lib/tos/integrity.manifest.sig" "$root/usr/lib/tos/integrity.manifest.sig.real"
+ln -s integrity.manifest.sig.real "$root/usr/lib/tos/integrity.manifest.sig"
+"$scanner" --identify-root "$root" --public-key "$keys/release-public.pem" --json \
+  | jq -e '.integrity_status == "critical"' >/dev/null
+rm "$root/usr/lib/tos/integrity.manifest.sig"
+mv "$root/usr/lib/tos/integrity.manifest.sig.real" "$root/usr/lib/tos/integrity.manifest.sig"
+
 # An unexpected symlink must prevent manifest creation.
 ln -s /etc/passwd "$root/usr/bin/unexpected-link"
 if bash "$repo_root/tools/toserkscan-manifest" \
