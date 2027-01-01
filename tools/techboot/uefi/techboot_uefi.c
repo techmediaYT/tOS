@@ -20,6 +20,12 @@ static EFI_STATUS fill_rect(UINTN x, UINTN y, UINTN width, UINTN height,
                             UINT8 red, UINT8 green, UINT8 blue) {
     if (gGop == NULL || gGop->Mode == NULL || gGop->Mode->Info == NULL)
         return EFI_UNSUPPORTED;
+    UINTN screen_w = gGop->Mode->Info->HorizontalResolution;
+    UINTN screen_h = gGop->Mode->Info->VerticalResolution;
+    if (x >= screen_w || y >= screen_h) return EFI_INVALID_PARAMETER;
+    if (width > screen_w - x) width = screen_w - x;
+    if (height > screen_h - y) height = screen_h - y;
+    if (width == 0 || height == 0) return EFI_INVALID_PARAMETER;
     EFI_GRAPHICS_OUTPUT_BLT_PIXEL pixel;
     pixel.Red = red; pixel.Green = green; pixel.Blue = blue; pixel.Reserved = 0;
     return uefi_call_wrapper(gGop->Blt, 10, gGop, &pixel, EfiBltVideoFill,
@@ -173,7 +179,9 @@ static VOID show_boot_error(EFI_SYSTEM_TABLE *st, EFI_STATUS status) {
     CHAR16 line[128];
     SPrint(line, sizeof(line), L"Firmware returned status: 0x%lx", status);
     clear_screen(st);
-    print_at(st, 3, 3, L"The selected boot entry could not be started.");
+    print_at(st, 3, 3, EFI_ERROR(status)
+        ? L"The selected boot entry could not be started."
+        : L"The selected boot application returned control to techBoot.");
     print_at(st, 3, 5, line);
     print_at(st, 3, 7, L"Press any key to return to the menu.");
     EFI_INPUT_KEY key;
