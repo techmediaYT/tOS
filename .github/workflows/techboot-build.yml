@@ -30,7 +30,7 @@ jobs:
       - name: Install GNU-EFI toolchain
         run: sudo apt-get update && sudo apt-get install -y cmake gcc gnu-efi binutils
       - name: Configure native UEFI target
-        run: cmake -S tools/techboot -B build/techboot-uefi -DTECHBOOT_BUILD_UEFI=ON
+        run: cmake -S tools/techboot -B build/techboot-uefi -DTECHBOOT_BUILD_LINUX=OFF -DTECHBOOT_BUILD_UEFI=ON
       - name: Build native UEFI application
         run: cmake --build build/techboot-uefi --target techboot_uefi --parallel 2
       - name: Verify EFI application format
