@@ -29,6 +29,7 @@
 #include <QImage>
 #include <QImageReader>
 #include <QSaveFile>
+#include <QStandardPaths>
 #include <algorithm>
 
 struct BootEntry {
@@ -178,6 +179,31 @@ static bool runCommandOk(const QString &program, const QStringList &args,
     return p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0;
 }
 
+static bool deviceIsAlreadyMounted(const QString &device, bool *mounted) {
+    const QString findmnt = QStandardPaths::findExecutable(QStringLiteral("findmnt"));
+    if (findmnt.isEmpty()) return false;
+    QProcess p;
+    p.start(findmnt, {QStringLiteral("--noheadings"), QStringLiteral("--source"), device,
+                      QStringLiteral("--output"), QStringLiteral("TARGET")});
+    if (!p.waitForStarted(3000) || !p.waitForFinished(5000)) {
+        p.kill();
+        p.waitForFinished();
+        return false;
+    }
+    const QString output = QString::fromLocal8Bit(p.readAllStandardOutput()).trimmed();
+    if (p.exitStatus() != QProcess::NormalExit) return false;
+    if (p.exitCode() == 0) {
+        *mounted = !output.isEmpty();
+        return true;
+    }
+    // findmnt returns 1 when the source has no mountpoint.
+    if (p.exitCode() == 1 && output.isEmpty()) {
+        *mounted = false;
+        return true;
+    }
+    return false;
+}
+
 static QString normalizedId(QString value) {
     value = value.trimmed().toLower();
     value.replace(QRegularExpression(QStringLiteral("[^a-z0-9]+")), QStringLiteral("-"));
@@ -269,12 +295,8 @@ static bool mountRootReadOnly(const QString &device, const QString &mountPoint) 
     else
         return false; // Unknown, encrypted, layered, or unsupported filesystems fail closed.
 
-    QString mountedAt;
-    if (!runCommandOk(QStringLiteral("findmnt"),
-                      {QStringLiteral("--noheadings"), QStringLiteral("--source"), device,
-                       QStringLiteral("--output"), QStringLiteral("TARGET")}, &mountedAt))
-        return false;
-    if (!mountedAt.trimmed().isEmpty())
+    bool alreadyMounted = false;
+    if (!deviceIsAlreadyMounted(device, &alreadyMounted) || alreadyMounted)
         return false; // Do not mount a filesystem that is already mounted elsewhere.
 
     return runCommandOk(QStringLiteral("mount"),
@@ -307,11 +329,8 @@ static QString cacheExternalDistroLogo(const BootEntry &entry) {
     QTemporaryDir espMount(QStringLiteral("/tmp/techboot-esp-XXXXXX"));
     if (!espMount.isValid()) return {};
     espMount.setAutoRemove(false);
-    QString espAlreadyMounted;
-    if (!runCommandOk(QStringLiteral("findmnt"),
-                      {QStringLiteral("--noheadings"), QStringLiteral("--source"), espDevice,
-                       QStringLiteral("--output"), QStringLiteral("TARGET")}, &espAlreadyMounted) ||
-        !espAlreadyMounted.trimmed().isEmpty())
+    bool espAlreadyMounted = false;
+    if (!deviceIsAlreadyMounted(espDevice, &espAlreadyMounted) || espAlreadyMounted)
         return {};
     if (!runCommandOk(QStringLiteral("mount"),
                       {QStringLiteral("-o"), QStringLiteral("ro,nosuid,nodev,noexec"),
